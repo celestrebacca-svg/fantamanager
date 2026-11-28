@@ -410,12 +410,36 @@ function _bilStipendiHtml(sq) {
     </div>`;
 }
 
+// Un solo rigo per giorno con la somma (verde o rossa); toccando si vedono i singoli movimenti.
+// Se in quel giorno c'è un solo movimento, si mostra direttamente quello.
+function _bilGiorni(movs) {
+  const gruppi = [], idx = {};
+  movs.forEach(m => {
+    const k = m.d.toLocaleDateString('it-IT');
+    if (idx[k] === undefined) { idx[k] = gruppi.length; gruppi.push({ k, tot: 0, items: [] }); }
+    gruppi[idx[k]].tot += m.v; gruppi[idx[k]].items.push(m);
+  });
+  return gruppi.map(g => {
+    if (g.items.length === 1) return _bilRigaMov(g.items[0]);
+    const col = g.tot >= 0 ? 'var(--verde)' : 'var(--rosso)';
+    return `
+    <details class="bil-g" style="border-top:1px solid var(--grigio-chiaro)">
+      <summary style="cursor:pointer;padding:9px 0;display:flex;justify-content:space-between;align-items:center;gap:6px">
+        <span style="min-width:0"><span style="display:block;font-size:12px;font-weight:600">${g.k}</span><span style="display:block;font-size:10px;color:var(--testo-dim);margin-top:2px">${g.items.length} movimenti · tocca per vedere</span></span>
+        <span style="font-family:'Space Mono',monospace;font-size:12px;font-weight:700;color:${col};white-space:nowrap">${_bilFm(g.tot)}</span>
+      </summary>
+      <div style="padding-left:8px;border-left:2px solid var(--grigio-chiaro);margin-bottom:6px">${g.items.map(_bilRigaMov).join('')}</div>
+    </details>`;
+  }).join('');
+}
+
 function disegnaBilancio() {
   const container = document.getElementById('bilancio-content');
   if (!container) return;
   const sq = squadreDB.find(s => s.id === bilSqSel);
 
   let html = `
+    <style>.bil-g>summary{list-style:none}.bil-g>summary::-webkit-details-marker{display:none}</style>
     <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;margin-bottom:16px">
       <div>
         <div class="page-title">💰 BILANCIO</div>
@@ -493,7 +517,7 @@ function disegnaBilancio() {
       const gruppi = {};
       vecchi.forEach(m => { const k = m.d.toLocaleDateString('it-IT', { month: 'long', year: 'numeric' }); (gruppi[k] = gruppi[k] || []).push(m); });
       archivioHtml = Object.keys(gruppi).length
-        ? Object.keys(gruppi).map(k => `<div style="font-family:'Bebas Neue',sans-serif;font-size:13px;color:var(--oro);letter-spacing:1px;margin-top:12px;text-transform:uppercase">${k}</div>${gruppi[k].map(_bilRigaMov).join('')}`).join('')
+        ? Object.keys(gruppi).map(k => `<div style="font-family:'Bebas Neue',sans-serif;font-size:13px;color:var(--oro);letter-spacing:1px;margin-top:12px;text-transform:uppercase">${k}</div>${_bilGiorni(gruppi[k])}`).join('')
         : '<div style="font-size:11px;color:var(--testo-dim);padding:8px 0">Archivio vuoto</div>';
     }
 
@@ -521,7 +545,7 @@ function disegnaBilancio() {
             </div>
           </div>
           <div style="font-family:'Bebas Neue',sans-serif;font-size:14px;letter-spacing:1px;color:var(--testo-dim)">ULTIMI MOVIMENTI · 30 GIORNI</div>
-          <div style="max-height:260px;overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch;padding-right:2px">${recenti.length ? recenti.map(_bilRigaMov).join('') : '<div style="font-size:11px;color:var(--testo-dim);padding:8px 0">Nessun movimento nell\'ultimo mese</div>'}</div>
+          <div style="max-height:260px;overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch;padding-right:2px">${recenti.length ? _bilGiorni(recenti) : '<div style="font-size:11px;color:var(--testo-dim);padding:8px 0">Nessun movimento nell\'ultimo mese</div>'}</div>
           <button onclick="bilToggleArchivio()" style="width:100%;margin-top:10px;background:var(--grigio-medio);color:var(--testo);font-family:'Bebas Neue',sans-serif;font-size:14px;letter-spacing:1px;padding:8px;border-radius:8px;border:1px solid var(--grigio-chiaro);cursor:pointer">${bilArchivioAperto ? '✕ CHIUDI ARCHIVIO' : '📁 ARCHIVIO (' + vecchi.length + ')'}</button>
           ${archivioHtml ? `<div style="max-height:260px;overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch">${archivioHtml}</div>` : ''}
         </div>
