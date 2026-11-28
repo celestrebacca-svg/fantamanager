@@ -255,8 +255,7 @@ function disegnaLettore() {
       ${ok.map(o => riga(o, `<div style="text-align:right"><button onclick="stipAnnulla(${o.i})" style="background:none;border:none;color:var(--testo-dim);font-size:11px;cursor:pointer">togli</button></div>`)).join('')}</details>
     <details style="margin-top:10px" ${no.length && !prop.length && !ok.length ? 'open' : ''}><summary style="cursor:pointer;font-family:'Bebas Neue',sans-serif;font-size:15px;color:var(--testo-dim);letter-spacing:1px">❓ NON TROVATI (${no.length}) — se non sono nel gioco, lasciali così</summary>
       ${no.map(o => riga(o, cerca(o.i))).join('')}</details>
-    <label style="display:flex;gap:8px;align-items:flex-start;margin:14px 0 6px;font-size:13px;line-height:1.4"><input type="checkbox" id="stip-azzera" checked style="margin-top:3px"> Azzera gli stipendi vecchi: restano solo i giocatori di questi screenshot (consigliato)</label>
-    <label style="display:flex;gap:8px;align-items:center;margin:6px 0 10px;font-size:13px"><input type="checkbox" id="stip-agg-anno" checked> Rifai la finestra stipendi Rosa ${bilAnnoSel - 1} di tutte le squadre</label>
+    <div style="font-size:12px;color:var(--testo-dim);margin:14px 0 10px;line-height:1.4">I giocatori riconosciuti vengono aggiunti alla finestra stipendi della Rosa ${bilAnnoSel - 1} (si aggiunge a quelli già inseriti; per ripartire da zero usa SVUOTA).</div>
     <button onclick="stipSalva()" id="stip-salva-btn" style="${bottone}">SALVA ${ok.length} STIPENDI</button>`;
 }
 
@@ -306,77 +305,65 @@ function stipCerca(i, q) {
 async function stipSalva() {
   const ok = stipLetti.filter(x => x.stato === 'ok' && x.gid);
   if (!ok.length) { stipMsg = '❌ Non c\'è niente da salvare'; disegnaLettore(); return; }
-  const aggiorna = !!(document.getElementById('stip-agg-anno') || {}).checked;
   const btn = document.getElementById('stip-salva-btn');
   if (btn) { btn.disabled = true; btn.textContent = 'SALVO...'; }
-  const azzera = !!(document.getElementById('stip-azzera') || {}).checked;
-  let errori = 0, azzerati = 0;
-  if (azzera) {
-    // chi aveva uno stipendio di prima e non è in questi screenshot torna senza stipendio
-    const caricati = new Set(ok.map(x => String(x.gid)));
-    const vecchi = giocatoriDB.filter(g => (parseFloat(g.stipendio) || 0) > 0 && !caricati.has(String(g.id))).map(g => g.id);
-    for (let k = 0; k < vecchi.length; k += 50) {
-      const ids = vecchi.slice(k, k + 50);
-      let r = await sb.from('giocatori').update({ stipendio: null }).in('id', ids);
-      if (r.error) r = await sb.from('giocatori').update({ stipendio: 0 }).in('id', ids);
-      if (r.error) { errori++; continue; }
-      azzerati += ids.length;
-      ids.forEach(id => { const i = giocatoriDB.findIndex(g => String(g.id) === String(id)); if (i >= 0) giocatoriDB[i] = { ...giocatoriDB[i], stipendio: null }; });
-    }
-  }
+  const anno = bilAnnoSel;
+  let errori = 0;
+  // 1) lo stipendio sulla scheda del giocatore (in milioni, 6.000.000 -> 6)
   for (let k = 0; k < ok.length; k += 10) {
     await Promise.all(ok.slice(k, k + 10).map(async x => {
-      const m = Math.round(x.eur / 1e4) / 100;          // milioni, 2 decimali (6.000.000 -> 6)
+      const m = Math.round(x.eur / 1e4) / 100;
       const { error } = await sb.from('giocatori').update({ stipendio: m }).eq('id', x.gid);
       if (error) { errori++; return; }
       const i = giocatoriDB.findIndex(g => String(g.id) === String(x.gid));
       if (i >= 0) giocatoriDB[i] = { ...giocatoriDB[i], stipendio: m };
     }));
   }
+  // 2) la finestra stipendi: si aggiungono SOLO i giocatori caricati adesso
+  await caricaStipendiAnno();
+  const bloccate = new Set(stipendiAnno.filter(r => r.anno === anno && r.pagato).map(r => String(r.squadra_id)));
+  const righe = [], esclusi = [];
+  ok.forEach(x => {
+    const g = giocatoriDB.find(z => String(z.id) === String(x.gid));
+    if (!g || !g.squadra_id || bloccate.has(String(g.squadra_id))) return;
+    if (g.lista === 'primavera' || g.promosso) { esclusi.push(g.nome); return; }     // Primavera e promosso: 0
+    righe.push({ anno, squadra_id: String(g.squadra_id), tipo: 'calciatore', giocatore_id: String(g.id), nome: g.nome, stipendio: Math.round(x.eur), pagato: false });
+  });
+  const ids = ok.map(x => String(x.gid));
+  for (let k = 0; k < ids.length; k += 50) {       // se il giocatore c'era già, la riga vecchia si sostituisce
+    const { error } = await sb.from('stipendi_anno').delete().eq('anno', anno).eq('pagato', false).in('giocatore_id', ids.slice(k, k + 50));
+    if (error) errori++;
+  }
+  // allenatori (decisi con l'asta, stanno nella squadra): si aggiungono se non ci sono
+  const conAll = new Set(stipendiAnno.filter(r => r.anno === anno && r.tipo === 'allenatore').map(r => String(r.squadra_id)));
+  squadreDB.forEach(sq => {
+    const all = parseM(sq.stip_all);
+    if (all > 0 && !conAll.has(String(sq.id)) && !bloccate.has(String(sq.id))) righe.push({ anno, squadra_id: String(sq.id), tipo: 'allenatore', giocatore_id: null, nome: sq.allenatore || 'Allenatore', stipendio: all, pagato: false });
+  });
+  for (let k = 0; k < righe.length; k += 200) {
+    const { error } = await sb.from('stipendi_anno').insert(righe.slice(k, k + 200));
+    if (error) { errori++; showToast('❌ ' + error.message, 'error'); }
+  }
+  // 3) nomi di Capology ricordati per la volta dopo
   const nuovi = ok.filter(x => !x.mem).map(x => ({ nome_norm: _stipNorm(x.nomeCap), giocatore_id: String(x.gid) }));
   let aliasKo = false;
   if (nuovi.length) {
     try { const { error } = await sb.from('alias_capology').upsert(nuovi, { onConflict: 'nome_norm' }); if (error) aliasKo = true; } catch (e) { aliasKo = true; }
   }
-  showToast(errori ? `⚠️ ${ok.length - errori} salvati, ${errori} non riusciti` : `✅ ${ok.length} stipendi salvati${azzerati ? ', ' + azzerati + ' vecchi azzerati' : ''}${aliasKo ? ' (nomi non memorizzati: manca la tabella alias_capology)' : ''}`);
+  const nCal = righe.filter(r => r.tipo === 'calciatore').length;
+  showToast(errori ? `⚠️ Alcuni salvataggi non sono riusciti (${errori})` : `✅ ${nCal} giocatori aggiunti alla Rosa ${anno - 1}${esclusi.length ? ' · esclusi (Primavera/promosso): ' + esclusi.length : ''}${aliasKo ? ' · nomi non memorizzati: manca la tabella alias_capology' : ''}`);
   document.getElementById('modal-stipendi-lettore').classList.remove('open');
-  if (aggiorna) await aggiornaStipendiAnno(bilAnnoSel, true);
-  else renderBilancio();
+  await renderBilancio();
 }
 
-// Rifà la finestra stipendi di un anno per tutte le squadre, partendo dalle rose di adesso.
-// Regole: Primavera = 0, promosso = 0, il prestito secco lo paga chi ha il giocatore in rosa,
-// allenatore intero. (Gennaio 50%: non ancora calcolato.) Le squadre con stipendi già pagati non si toccano.
-async function aggiornaStipendiAnno(anno, senzaConferma) {
+// Svuota la finestra stipendi di un anno (solo le righe non ancora pagate), per ripartire da zero.
+async function svuotaStipendiAnno(anno) {
   if (!adminLoggato) return;
-  await caricaStipendiAnno();
-  const rows = [], senza = [], totali = [];
-  const bloccate = new Set(stipendiAnno.filter(r => r.anno === anno && r.pagato).map(r => String(r.squadra_id)));
-  squadreDB.forEach(sq => {
-    if (bloccate.has(String(sq.id))) return;
-    let tot = 0;
-    giocatoriDB.filter(g => String(g.squadra_id) === String(sq.id) && g.lista !== 'primavera' && !g.promosso).forEach(g => {
-      const st = Math.round((parseFloat(g.stipendio) || 0) * 1e6);
-      if (!st) { senza.push(g.nome + ' (' + sq.nome + ')'); return; }
-      rows.push({ anno, squadra_id: String(sq.id), tipo: 'calciatore', giocatore_id: String(g.id), nome: g.nome, stipendio: st, pagato: false });
-      tot += st;
-    });
-    const all = parseM(sq.stip_all);
-    if (all > 0) { rows.push({ anno, squadra_id: String(sq.id), tipo: 'allenatore', giocatore_id: null, nome: sq.allenatore || 'Allenatore', stipendio: all, pagato: false }); tot += all; }
-    totali.push(sq.nome + ': ' + _bilM(tot));
-  });
-  if (!senzaConferma && !confirm(`Rifaccio la finestra stipendi Rosa ${anno - 1} di tutte le squadre dalle rose di adesso.\n${rows.length} stipendi (${bloccate.size ? bloccate.size + ' squadre già pagate non si toccano' : 'nessuna squadra già pagata'}).\n\nProcedo?`)) return;
-  const { error: eDel } = await sb.from('stipendi_anno').delete().eq('anno', anno).eq('pagato', false);
-  if (eDel) { showToast('❌ ' + eDel.message, 'error'); return; }
-  for (let k = 0; k < rows.length; k += 200) {
-    const { error } = await sb.from('stipendi_anno').insert(rows.slice(k, k + 200));
-    if (error) { showToast('❌ Salvataggio non riuscito: ' + error.message, 'error'); await renderBilancio(); return; }
-  }
+  if (!confirm(`Svuoto la finestra stipendi Rosa ${anno - 1} di TUTTE le squadre?\nLe squadre con stipendi già pagati non si toccano. Poi li rimetti caricando gli screenshot.`)) return;
+  const { error } = await sb.from('stipendi_anno').delete().eq('anno', anno).eq('pagato', false);
+  if (error) { showToast('❌ ' + error.message, 'error'); return; }
+  showToast(`🗑 Finestra stipendi Rosa ${anno - 1} svuotata`);
   await renderBilancio();
-  let msg = `✅ Finestra stipendi Rosa ${anno - 1} aggiornata: ${rows.length} stipendi.\n\n` + totali.join('\n');
-  if (senza.length) msg += `\n\n⚠️ Senza stipendio (${senza.length}), non contati:\n` + senza.slice(0, 15).join('\n') + (senza.length > 15 ? '\n...' : '');
-  msg += '\n\nRicorda: la regola di gennaio (50%) non è ancora calcolata.';
-  alert(msg);
 }
 
 function _bilStipendiHtml(sq) {
@@ -408,7 +395,7 @@ function _bilStipendiHtml(sq) {
       </select>
       ${adminLoggato ? `<div style="display:flex;gap:8px;margin:8px 0">
         <button onclick="apriLettoreStipendi()" style="flex:1;background:rgba(255,215,0,0.1);color:var(--oro);border:1px solid rgba(255,215,0,0.3);font-family:'Bebas Neue',sans-serif;font-size:14px;letter-spacing:1px;padding:8px;border-radius:8px;cursor:pointer">📸 CARICA STIPENDI</button>
-        <button onclick="aggiornaStipendiAnno(bilAnnoSel)" style="flex:1;background:var(--grigio-scuro);color:var(--testo);border:1px solid var(--grigio-chiaro);font-family:'Bebas Neue',sans-serif;font-size:14px;letter-spacing:1px;padding:8px;border-radius:8px;cursor:pointer">🔄 RIFAI ROSA ${bilAnnoSel - 1}</button>
+        <button onclick="svuotaStipendiAnno(bilAnnoSel)" style="flex:1;background:var(--grigio-scuro);color:var(--testo);border:1px solid var(--grigio-chiaro);font-family:'Bebas Neue',sans-serif;font-size:14px;letter-spacing:1px;padding:8px;border-radius:8px;cursor:pointer">🗑 SVUOTA ROSA ${bilAnnoSel - 1}</button>
       </div>` : ''}
       <div style="font-size:11px;color:var(--testo-dim);margin:6px 0 4px">Rosa e stipendi della stagione ${bilAnnoSel - 1}/${String(bilAnnoSel).slice(2)}: si pagano a fine stagione, prima del mercato estate ${bilAnnoSel} e prima di aprire il nuovo bilancio.</div>
       ${righe.length ? `
