@@ -174,7 +174,7 @@ async function caricaAliasStipendi() {
 function _stipAbbina(nomeCap) {
   const n = _stipNorm(nomeCap);
   if (!n) return { gid: null, stato: 'no' };
-  const pool = giocatoriDB.map(g => ({ g, n: _stipNorm(g.nome) }));
+  const pool = giocatoriDB.filter(g => g.squadra_id).map(g => ({ g, n: _stipNorm(g.nome) }));   // solo giocatori in una squadra, niente svincolati
   if (stipAlias[n] && pool.some(p => String(p.g.id) === String(stipAlias[n]))) return { gid: stipAlias[n], stato: 'ok', mem: true };
   let c = pool.filter(p => p.n === n);
   if (c.length === 1) return { gid: c[0].g.id, stato: 'ok' };
@@ -230,7 +230,7 @@ function disegnaLettore() {
   const err = stipMsg ? `<div style="font-size:13px;color:${stipMsg.startsWith('❌') ? 'var(--rosso)' : 'var(--testo-dim)'};margin-bottom:10px">${_bilEsc(stipMsg)}</div>` : '';
   if (stipFase === 'carica') {
     b.innerHTML = `${err}
-      <div style="font-size:13px;color:var(--testo-dim);margin-bottom:10px;line-height:1.5">Carica gli screenshot di Capology (anche tanti insieme). Su Capology deve essere attivo <b>RETE</b>. Leggo solo il <b>tasso fisso netto annuo</b>.</div>
+      <div style="font-size:13px;color:var(--testo-dim);margin-bottom:10px;line-height:1.5">Carica gli screenshot di Capology (anche tanti insieme). Su Capology deve essere attivo <b>RETE</b>. Leggo solo il <b>tasso fisso netto annuo</b>. Contano solo i giocatori che stanno in una squadra, non gli svincolati.</div>
       <input type="file" id="stip-files" accept="image/*" multiple style="width:100%;margin-bottom:12px">
       <button onclick="stipLeggi()" style="${bottone}">LEGGI GLI STIPENDI</button>`;
     return;
@@ -255,7 +255,8 @@ function disegnaLettore() {
       ${ok.map(o => riga(o, `<div style="text-align:right"><button onclick="stipAnnulla(${o.i})" style="background:none;border:none;color:var(--testo-dim);font-size:11px;cursor:pointer">togli</button></div>`)).join('')}</details>
     <details style="margin-top:10px" ${no.length && !prop.length && !ok.length ? 'open' : ''}><summary style="cursor:pointer;font-family:'Bebas Neue',sans-serif;font-size:15px;color:var(--testo-dim);letter-spacing:1px">❓ NON TROVATI (${no.length}) — se non sono nel gioco, lasciali così</summary>
       ${no.map(o => riga(o, cerca(o.i))).join('')}</details>
-    <label style="display:flex;gap:8px;align-items:center;margin:14px 0 10px;font-size:13px"><input type="checkbox" id="stip-agg-anno" checked> Rifai la finestra stipendi Rosa ${bilAnnoSel - 1} di tutte le squadre</label>
+    <label style="display:flex;gap:8px;align-items:flex-start;margin:14px 0 6px;font-size:13px;line-height:1.4"><input type="checkbox" id="stip-azzera" checked style="margin-top:3px"> Azzera gli stipendi vecchi: restano solo i giocatori di questi screenshot (consigliato)</label>
+    <label style="display:flex;gap:8px;align-items:center;margin:6px 0 10px;font-size:13px"><input type="checkbox" id="stip-agg-anno" checked> Rifai la finestra stipendi Rosa ${bilAnnoSel - 1} di tutte le squadre</label>
     <button onclick="stipSalva()" id="stip-salva-btn" style="${bottone}">SALVA ${ok.length} STIPENDI</button>`;
 }
 
@@ -295,7 +296,7 @@ function stipCerca(i, q) {
   if (!box) return;
   const n = _stipNorm(q);
   if (n.length < 2) { box.innerHTML = ''; return; }
-  const trovati = giocatoriDB.filter(g => _stipNorm(g.nome).includes(n)).slice(0, 6);
+  const trovati = giocatoriDB.filter(g => g.squadra_id && _stipNorm(g.nome).includes(n)).slice(0, 6);
   box.innerHTML = trovati.length ? trovati.map(g => {
     const sq = squadreDB.find(s => String(s.id) === String(g.squadra_id));
     return `<button onclick="stipScegli(${i},'${g.id}')" style="display:block;width:100%;text-align:left;margin-top:4px;padding:8px;border-radius:6px;background:var(--grigio-scuro);color:var(--testo);border:1px solid var(--grigio-chiaro);font-size:13px;cursor:pointer">${_bilEsc(g.nome)} <span style="color:var(--testo-dim)">· ${_bilEsc(sq ? sq.nome : 'senza squadra')}</span></button>`;
@@ -308,7 +309,21 @@ async function stipSalva() {
   const aggiorna = !!(document.getElementById('stip-agg-anno') || {}).checked;
   const btn = document.getElementById('stip-salva-btn');
   if (btn) { btn.disabled = true; btn.textContent = 'SALVO...'; }
-  let errori = 0;
+  const azzera = !!(document.getElementById('stip-azzera') || {}).checked;
+  let errori = 0, azzerati = 0;
+  if (azzera) {
+    // chi aveva uno stipendio di prima e non è in questi screenshot torna senza stipendio
+    const caricati = new Set(ok.map(x => String(x.gid)));
+    const vecchi = giocatoriDB.filter(g => (parseFloat(g.stipendio) || 0) > 0 && !caricati.has(String(g.id))).map(g => g.id);
+    for (let k = 0; k < vecchi.length; k += 50) {
+      const ids = vecchi.slice(k, k + 50);
+      let r = await sb.from('giocatori').update({ stipendio: null }).in('id', ids);
+      if (r.error) r = await sb.from('giocatori').update({ stipendio: 0 }).in('id', ids);
+      if (r.error) { errori++; continue; }
+      azzerati += ids.length;
+      ids.forEach(id => { const i = giocatoriDB.findIndex(g => String(g.id) === String(id)); if (i >= 0) giocatoriDB[i] = { ...giocatoriDB[i], stipendio: null }; });
+    }
+  }
   for (let k = 0; k < ok.length; k += 10) {
     await Promise.all(ok.slice(k, k + 10).map(async x => {
       const m = Math.round(x.eur / 1e4) / 100;          // milioni, 2 decimali (6.000.000 -> 6)
@@ -323,7 +338,7 @@ async function stipSalva() {
   if (nuovi.length) {
     try { const { error } = await sb.from('alias_capology').upsert(nuovi, { onConflict: 'nome_norm' }); if (error) aliasKo = true; } catch (e) { aliasKo = true; }
   }
-  showToast(errori ? `⚠️ ${ok.length - errori} salvati, ${errori} non riusciti` : `✅ ${ok.length} stipendi salvati${aliasKo ? ' (nomi non memorizzati: manca la tabella alias_capology)' : ''}`);
+  showToast(errori ? `⚠️ ${ok.length - errori} salvati, ${errori} non riusciti` : `✅ ${ok.length} stipendi salvati${azzerati ? ', ' + azzerati + ' vecchi azzerati' : ''}${aliasKo ? ' (nomi non memorizzati: manca la tabella alias_capology)' : ''}`);
   document.getElementById('modal-stipendi-lettore').classList.remove('open');
   if (aggiorna) await aggiornaStipendiAnno(bilAnnoSel, true);
   else renderBilancio();
