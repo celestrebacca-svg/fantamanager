@@ -56,7 +56,9 @@ let bilAnnoSel = null;
 function _bilEsc(t) {
   return String(t == null ? '' : t).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
-function _bilFm(v) { return (v >= 0 ? '+' : '-') + fmtBudget(Math.abs(v)); }
+// Numeri corti per il telefono: 16.312.466 diventa "16,31 M FM"
+function _bilM(v) { return typeof fmtM === 'function' ? fmtM(v) : fmtBudget(v); }
+function _bilFm(v) { return (v >= 0 ? '+' : '-') + _bilM(Math.abs(v)); }
 
 // Il mercato si ricava dalla data di scadenza: invernale dal 1 gennaio al 2 febbraio,
 // estivo dal 1 luglio al 1 settembre. Una data fuori dalle finestre va al mercato successivo.
@@ -138,12 +140,12 @@ function bilToggleArchivio() { bilArchivioAperto = !bilArchivioAperto; disegnaBi
 function _bilRigaMov(m) {
   const col = m.v >= 0 ? 'var(--verde)' : 'var(--rosso)';
   return `
-    <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:6px;padding:8px 0;border-top:1px solid var(--grigio-chiaro)">
-      <div style="min-width:0">
-        <div style="font-size:11px;font-weight:600;line-height:1.3;word-break:break-word">${_bilEsc(m.t)}</div>
-        <div style="font-size:9px;color:var(--testo-dim);margin-top:2px">${m.d.toLocaleDateString('it-IT')}</div>
+    <div style="padding:9px 0;border-top:1px solid var(--grigio-chiaro)">
+      <div style="font-size:12px;font-weight:600;line-height:1.35;overflow-wrap:break-word">${_bilEsc(m.t)}</div>
+      <div style="display:flex;justify-content:space-between;align-items:baseline;gap:6px;margin-top:3px">
+        <span style="font-size:10px;color:var(--testo-dim)">${m.d.toLocaleDateString('it-IT')}</span>
+        <span style="font-family:'Space Mono',monospace;font-size:12px;font-weight:700;color:${col};white-space:nowrap">${_bilFm(m.v)}</span>
       </div>
-      <div style="font-family:'Space Mono',monospace;font-size:11px;font-weight:700;color:${col};white-space:nowrap">${_bilFm(m.v)}</div>
     </div>`;
 }
 
@@ -243,7 +245,7 @@ function disegnaLettore() {
   const nomeG = gid => { const g = giocatoriDB.find(z => String(z.id) === String(gid)); return g ? g.nome : '?'; };
   const riga = (o, extra) => `<div style="padding:9px 0;border-top:1px solid var(--grigio-chiaro);font-size:13px">
       <div style="display:flex;justify-content:space-between;gap:8px"><span style="min-width:0;word-break:break-word">${_bilEsc(o.x.nomeCap)}${o.x.gid ? ' <span style="color:var(--testo-dim)">→ ' + _bilEsc(nomeG(o.x.gid)) + '</span>' : ''}</span>
-      <span style="font-family:'Space Mono',monospace;font-weight:700;white-space:nowrap">${fmtBudget(o.x.eur)}</span></div>${extra || ''}</div>`;
+      <span style="font-family:'Space Mono',monospace;font-weight:700;white-space:nowrap">${_bilM(o.x.eur)}</span></div>${extra || ''}</div>`;
   const cerca = i => `<input type="text" placeholder="Cerca il giocatore per nome..." oninput="stipCerca(${i},this.value)" style="width:100%;margin-top:6px;padding:8px;border-radius:8px;background:var(--grigio-scuro);color:var(--testo);border:1px solid var(--grigio-chiaro);font-size:13px"><div id="stip-res-${i}"></div>`;
   b.innerHTML = `${err}
     <div style="font-size:13px;color:var(--testo-dim);margin-bottom:10px">Letti ${stipLetti.length} giocatori · ✅ ${ok.length} riconosciuti · 💡 ${prop.length} da confermare · ❓ ${no.length} non trovati</div>
@@ -253,7 +255,7 @@ function disegnaLettore() {
       ${ok.map(o => riga(o, `<div style="text-align:right"><button onclick="stipAnnulla(${o.i})" style="background:none;border:none;color:var(--testo-dim);font-size:11px;cursor:pointer">togli</button></div>`)).join('')}</details>
     <details style="margin-top:10px" ${no.length && !prop.length && !ok.length ? 'open' : ''}><summary style="cursor:pointer;font-family:'Bebas Neue',sans-serif;font-size:15px;color:var(--testo-dim);letter-spacing:1px">❓ NON TROVATI (${no.length}) — se non sono nel gioco, lasciali così</summary>
       ${no.map(o => riga(o, cerca(o.i))).join('')}</details>
-    <label style="display:flex;gap:8px;align-items:center;margin:14px 0 10px;font-size:13px"><input type="checkbox" id="stip-agg-anno" checked> Rifai la finestra stipendi dell'anno ${bilAnnoSel} di tutte le squadre</label>
+    <label style="display:flex;gap:8px;align-items:center;margin:14px 0 10px;font-size:13px"><input type="checkbox" id="stip-agg-anno" checked> Rifai la finestra stipendi Rosa ${bilAnnoSel - 1} di tutte le squadre</label>
     <button onclick="stipSalva()" id="stip-salva-btn" style="${bottone}">SALVA ${ok.length} STIPENDI</button>`;
 }
 
@@ -346,9 +348,9 @@ async function aggiornaStipendiAnno(anno, senzaConferma) {
     });
     const all = parseM(sq.stip_all);
     if (all > 0) { rows.push({ anno, squadra_id: String(sq.id), tipo: 'allenatore', giocatore_id: null, nome: sq.allenatore || 'Allenatore', stipendio: all, pagato: false }); tot += all; }
-    totali.push(sq.nome + ': ' + fmtBudget(tot));
+    totali.push(sq.nome + ': ' + _bilM(tot));
   });
-  if (!senzaConferma && !confirm(`Rifaccio la finestra stipendi ${anno} di tutte le squadre dalle rose di adesso.\n${rows.length} stipendi (${bloccate.size ? bloccate.size + ' squadre già pagate non si toccano' : 'nessuna squadra già pagata'}).\n\nProcedo?`)) return;
+  if (!senzaConferma && !confirm(`Rifaccio la finestra stipendi Rosa ${anno - 1} di tutte le squadre dalle rose di adesso.\n${rows.length} stipendi (${bloccate.size ? bloccate.size + ' squadre già pagate non si toccano' : 'nessuna squadra già pagata'}).\n\nProcedo?`)) return;
   const { error: eDel } = await sb.from('stipendi_anno').delete().eq('anno', anno).eq('pagato', false);
   if (eDel) { showToast('❌ ' + eDel.message, 'error'); return; }
   for (let k = 0; k < rows.length; k += 200) {
@@ -356,7 +358,7 @@ async function aggiornaStipendiAnno(anno, senzaConferma) {
     if (error) { showToast('❌ Salvataggio non riuscito: ' + error.message, 'error'); await renderBilancio(); return; }
   }
   await renderBilancio();
-  let msg = `✅ Finestra stipendi ${anno} aggiornata: ${rows.length} stipendi.\n\n` + totali.join('\n');
+  let msg = `✅ Finestra stipendi Rosa ${anno - 1} aggiornata: ${rows.length} stipendi.\n\n` + totali.join('\n');
   if (senza.length) msg += `\n\n⚠️ Senza stipendio (${senza.length}), non contati:\n` + senza.slice(0, 15).join('\n') + (senza.length > 15 ? '\n...' : '');
   msg += '\n\nRicorda: la regola di gennaio (50%) non è ancora calcolata.';
   alert(msg);
@@ -375,7 +377,7 @@ function _bilStipendiHtml(sq) {
   const riga = r => `
     <div style="display:flex;justify-content:space-between;gap:8px;padding:8px 0;border-top:1px solid var(--grigio-chiaro);font-size:13px">
       <span style="min-width:0;word-break:break-word">${_bilEsc(r.nome)}</span>
-      <span style="font-family:'Space Mono',monospace;font-weight:700;white-space:nowrap">${fmtBudget(r.stipendio || 0)}</span>
+      <span style="font-family:'Space Mono',monospace;font-weight:700;white-space:nowrap">${_bilM(r.stipendio || 0)}</span>
     </div>`;
   return `
     <div style="background:var(--grigio);border:1px solid var(--grigio-chiaro);border-radius:14px;padding:14px;margin-bottom:16px">
@@ -387,13 +389,13 @@ function _bilStipendiHtml(sq) {
       </div>
       <div style="font-size:11px;color:var(--testo-dim);margin:4px 0 10px">Ultimo aggiornamento: ${ultimo ? new Date(ultimo).toLocaleDateString('it-IT') : 'mai'}</div>
       <select onchange="bilSelAnno(this.value)" style="width:100%;padding:8px;border-radius:8px;background:var(--grigio-scuro);color:var(--testo);border:1px solid var(--grigio-chiaro);font-size:13px">
-        ${anni.map(a => `<option value="${a}" ${a === bilAnnoSel ? 'selected' : ''}>Rosa estate ${a}</option>`).join('')}
+        ${anni.map(a => `<option value="${a}" ${a === bilAnnoSel ? 'selected' : ''}>Rosa ${a - 1}</option>`).join('')}
       </select>
       ${adminLoggato ? `<div style="display:flex;gap:8px;margin:8px 0">
         <button onclick="apriLettoreStipendi()" style="flex:1;background:rgba(255,215,0,0.1);color:var(--oro);border:1px solid rgba(255,215,0,0.3);font-family:'Bebas Neue',sans-serif;font-size:14px;letter-spacing:1px;padding:8px;border-radius:8px;cursor:pointer">📸 CARICA STIPENDI</button>
-        <button onclick="aggiornaStipendiAnno(bilAnnoSel)" style="flex:1;background:var(--grigio-scuro);color:var(--testo);border:1px solid var(--grigio-chiaro);font-family:'Bebas Neue',sans-serif;font-size:14px;letter-spacing:1px;padding:8px;border-radius:8px;cursor:pointer">🔄 RIFAI ${bilAnnoSel}</button>
+        <button onclick="aggiornaStipendiAnno(bilAnnoSel)" style="flex:1;background:var(--grigio-scuro);color:var(--testo);border:1px solid var(--grigio-chiaro);font-family:'Bebas Neue',sans-serif;font-size:14px;letter-spacing:1px;padding:8px;border-radius:8px;cursor:pointer">🔄 RIFAI ROSA ${bilAnnoSel - 1}</button>
       </div>` : ''}
-      <div style="font-size:11px;color:var(--testo-dim);margin:6px 0 4px">Si pagano a fine stagione ${bilAnnoSel - 1}/${String(bilAnnoSel).slice(2)}, prima di aprire il nuovo bilancio.</div>
+      <div style="font-size:11px;color:var(--testo-dim);margin:6px 0 4px">Rosa e stipendi della stagione ${bilAnnoSel - 1}/${String(bilAnnoSel).slice(2)}: si pagano a fine stagione, prima del mercato estate ${bilAnnoSel} e prima di aprire il nuovo bilancio.</div>
       ${righe.length ? `
         <div style="font-family:'Bebas Neue',sans-serif;font-size:14px;letter-spacing:1px;color:var(--oro);margin-top:10px">⚽ ALLENATORE</div>
         ${all.length ? all.map(riga).join('') : '<div style="font-size:12px;color:var(--testo-dim);padding:6px 0">Non inserito</div>'}
@@ -401,7 +403,7 @@ function _bilStipendiHtml(sq) {
         ${cal.map(riga).join('')}
         <div style="display:flex;justify-content:space-between;align-items:center;padding-top:12px;margin-top:6px;border-top:2px solid var(--grigio-chiaro)">
           <span style="font-family:'Bebas Neue',sans-serif;font-size:16px;letter-spacing:1px">TOTALE</span>
-          <span style="font-family:'Space Mono',monospace;font-size:16px;font-weight:700;color:var(--rosso)">-${fmtBudget(tot)}</span>
+          <span style="font-family:'Space Mono',monospace;font-size:16px;font-weight:700;color:var(--rosso)">-${_bilM(tot)}</span>
         </div>` : '<div style="font-size:12px;color:var(--testo-dim);padding:12px 0">Nessuno stipendio caricato per questo anno.</div>'}
     </div>`;
 }
@@ -460,7 +462,7 @@ function disegnaBilancio() {
           <div style="font-size:12px;font-weight:600;line-height:1.3;word-break:break-word">${_bilEsc(r.descrizione || 'Rata mercato')}</div>
           <div style="font-size:10px;color:var(--testo-dim);margin-top:2px">${deb ? 'A' : 'Da'}: ${_bilEsc(ctrl ? ctrl.nome : '?')} · ${scad}</div>
           <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;margin-top:6px;flex-wrap:wrap">
-            <div style="font-family:'Space Mono',monospace;font-size:13px;font-weight:700;color:${col}">${deb ? '-' : '+'}${fmtBudget(r.importo)}</div>
+            <div style="font-family:'Space Mono',monospace;font-size:13px;font-weight:700;color:${col}">${deb ? '-' : '+'}${_bilM(r.importo)}</div>
             ${badge}
           </div>
         </div>`;
@@ -509,10 +511,11 @@ function disegnaBilancio() {
         <div style="background:var(--grigio);border:1px solid var(--grigio-chiaro);border-radius:14px;padding:12px;min-width:0">
           <div style="background:linear-gradient(135deg,rgba(255,215,0,0.12),rgba(0,0,0,0));border:1px solid rgba(255,215,0,0.3);border-radius:10px;padding:10px;margin-bottom:12px">
             <div style="font-size:10px;color:var(--testo-dim);text-transform:uppercase;letter-spacing:1px;margin-bottom:4px">Budget attuale</div>
-            <div style="font-family:'Space Mono',monospace;font-size:20px;font-weight:700;color:${budgetColor};word-break:break-word">${fmtBudget(budget)}</div>
+            <div style="font-family:'Space Mono',monospace;font-size:20px;font-weight:700;color:${budgetColor};white-space:nowrap">${_bilM(budget)}</div>
+            <div style="font-size:9px;color:var(--testo-dim);margin-top:2px;white-space:nowrap">${fmtBudget(budget)}</div>
             <div style="font-size:10px;color:var(--testo-dim);margin-top:6px;line-height:1.5">
-              Da ricevere: <span style="color:var(--verde)">+${fmtBudget(totDaRicevere)}</span><br>
-              Da pagare: <span style="color:var(--rosso)">-${fmtBudget(totDaPagare)}</span>
+              Da ricevere: <span style="color:var(--verde)">+${_bilM(totDaRicevere)}</span><br>
+              Da pagare: <span style="color:var(--rosso)">-${_bilM(totDaPagare)}</span>
             </div>
           </div>
           <div style="font-family:'Bebas Neue',sans-serif;font-size:14px;letter-spacing:1px;color:var(--testo-dim)">ULTIMI MOVIMENTI · 30 GIORNI</div>
@@ -533,11 +536,11 @@ function disegnaBilancio() {
           ${mieiPending.map(p => `
             <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:10px 12px;background:var(--grigio-scuro);border-radius:8px;margin-bottom:6px">
               <div style="font-size:12px;color:var(--testo)">${_bilEsc(p.descrizione)}</div>
-              <div style="font-family:'Space Mono',monospace;font-size:14px;font-weight:700;color:var(--verde)">+${fmtBudget(p.importo)}</div>
+              <div style="font-family:'Space Mono',monospace;font-size:14px;font-weight:700;color:var(--verde)">+${_bilM(p.importo)}</div>
             </div>`).join('')}
           <div style="display:flex;justify-content:space-between;align-items:center;padding-top:10px;border-top:1px solid var(--grigio-chiaro);margin-top:6px">
             <div style="font-size:12px;color:var(--testo-dim)">Totale in arrivo</div>
-            <div style="font-family:'Space Mono',monospace;font-size:18px;font-weight:700;color:var(--verde)">+${fmtBudget(totPending)}</div>
+            <div style="font-family:'Space Mono',monospace;font-size:18px;font-weight:700;color:var(--verde)">+${_bilM(totPending)}</div>
           </div>
         </div>`;
     }
@@ -742,8 +745,8 @@ async function apriNuovoBilancio() {
   const sqConStip = new Set(stipDaPagare.map(r => String(r.squadra_id))).size;
   const totStip = stipDaPagare.reduce((t, r) => t + (r.stipendio || 0), 0);
   const avvisoStip = stipDaPagare.length
-    ? `\n\n💼 Prima verranno tolti gli stipendi ${annoChiusura}: ${sqConStip} squadre su ${squadreDB.length}, totale ${fmtBudget(totStip)}.`
-    : `\n\n⚠️ ATTENZIONE: nessuno stipendio ${annoChiusura} caricato. Non verrà tolto niente.`;
+    ? `\n\n💼 Prima verranno tolti gli stipendi della Rosa ${annoChiusura - 1}: ${sqConStip} squadre su ${squadreDB.length}, totale ${fmtBudget(totStip)}.`
+    : `\n\n⚠️ ATTENZIONE: nessuno stipendio della Rosa ${annoChiusura - 1} caricato. Non verrà tolto niente.`;
   if (!confirm(`⚠️ APERTURA NUOVO BILANCIO ${prossimaStagione(STAGIONE_CORRENTE)}\n\nQuesta operazione è IRREVERSIBILE.${avvisoStip}\n\nConfermi di voler procedere?`)) return;
 
   const body = document.getElementById('bilancio-admin-tab-content');
@@ -764,7 +767,7 @@ async function apriNuovoBilancio() {
       const stipSq = stipDaPagare.filter(r => String(r.squadra_id) === String(sq.id));
       const totStipSq = stipSq.reduce((t, r) => t + (r.stipendio || 0), 0);
       if (totStipSq > 0) {
-        await registraMovimento(sq.id, `Stipendi ${annoChiusura}`, -totStipSq, nuovoBudget);
+        await registraMovimento(sq.id, `Stipendi rosa ${annoChiusura - 1}`, -totStipSq, nuovoBudget);
         nuovoBudget -= totStipSq;
         const adesso = new Date().toISOString();
         const { error: errSt } = await sb.from('stipendi_anno').update({ pagato: true, data_pagamento: adesso })
