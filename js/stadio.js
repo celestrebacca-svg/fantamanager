@@ -347,6 +347,7 @@ async function ampliaStadio(sqId){
       ampliamenti_stadio:nuoviAmpliamenti
     }).eq('id',sqId);
     if(error) throw error;
+    if(typeof registraMovimento==='function') registraMovimento(sqId,'Ampliamento stadio (+2.000 posti)',-3500000,sq.budget||0);
 
     // Aggiorna DB locale
     const idx=squadreDB.findIndex(s=>s.id===sqId);

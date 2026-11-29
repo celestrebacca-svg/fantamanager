@@ -279,6 +279,7 @@ async function acquistaUpgradeKit(sqId){
     const nuovoBudget=(sq.budget||0)-60000000;
     const{error}=await sb.from('squadre').update({maglie,budget:nuovoBudget}).eq('id',sqId);
     if(error) throw error;
+    if(typeof registraMovimento==='function') registraMovimento(sqId,'Upgrade kit store',-60000000,sq.budget||0);
     const idx=squadreDB.findIndex(s=>s.id===sqId);
     if(idx>=0){squadreDB[idx].maglie=maglie;squadreDB[idx].budget=nuovoBudget;}
     if(utenteLoggato&&utenteLoggato.id===sqId){utenteLoggato.maglie=maglie;utenteLoggato.budget=nuovoBudget;}

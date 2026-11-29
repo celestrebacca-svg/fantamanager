@@ -51,6 +51,9 @@ let bilMercatoSel = null;
 let bilArchivioAperto = false;
 let stipendiAnno = [];
 let eventiSponsor = [];
+let mercatiDB = [];
+const BONUS_MERCATO = 50000000;
+let stipManGid = null;
 let bilAnnoSel = null;
 
 function _bilEsc(t) {
@@ -88,6 +91,23 @@ async function caricaEventiSponsor() {
   } catch (e) { eventiSponsor = []; }
 }
 
+// Mercati creati dall'admin (ognuno ha dato 50M a tutte le squadre)
+async function caricaMercati() {
+  try {
+    const { data, error } = await sb.from('mercati').select('*').limit(200);
+    mercatiDB = error ? [] : (data || []);
+  } catch (e) { mercatiDB = []; }
+}
+
+// Le prossime sessioni di mercato da oggi: invernale 1 gen - 2 feb, estivo 1 lug - 1 set
+function _bilProssimiMercati(n) {
+  const oggi = new Date(), y = oggi.getFullYear(), out = [];
+  for (let a = y; a <= y + 3 && out.length < n; a++) {
+    [['Inverno ' + a, new Date(a, 1, 2, 23, 59)], ['Estate ' + a, new Date(a, 8, 1, 23, 59)]].forEach(([k, fine]) => { if (fine >= oggi && out.length < n) out.push(k); });
+  }
+  return out;
+}
+
 // Registra un movimento (importo con segno) con saldo prima/dopo. Se fallisce non blocca nulla.
 async function registraMovimento(squadraId, descrizione, importo, saldoPrima) {
   try {
@@ -120,6 +140,7 @@ async function renderBilancio() {
   await caricaMovimentiBilancio();
   await caricaStipendiAnno();
   await caricaEventiSponsor();
+  await caricaMercati();
   if (!bilSqSel || !squadreDB.find(s => s.id === bilSqSel)) {
     const mia = utenteLoggato ? squadreDB.find(s => s.id === utenteLoggato.id) : null;
     bilSqSel = mia ? mia.id : (squadreDB[0] ? squadreDB[0].id : null);
@@ -366,6 +387,112 @@ async function svuotaStipendiAnno(anno) {
   await renderBilancio();
 }
 
+// ===== STIPENDI A MANO: togliere una riga o aggiungerne una =====
+function _stipParse(v) {
+  const t = String(v || '').trim().replace(',', '.');
+  if (/k$/i.test(t)) return Math.round(parseFloat(t) * 1000) || 0;
+  return parseM(t) || 0;
+}
+
+async function stipRimuovi(id) {
+  if (!adminLoggato) return;
+  const r = stipendiAnno.find(x => String(x.id) === String(id));
+  if (!r) return;
+  if (r.pagato) { showToast('⚠️ Stipendio già pagato: non si può togliere', 'error'); return; }
+  const tipoAll = r.tipo === 'allenatore';
+  if (!confirm(`Tolgo ${r.nome} dalla Rosa ${r.anno - 1}?\nAzzero anche lo stipendio salvato ${tipoAll ? 'sull\'allenatore' : 'sulla sua scheda'}.`)) return;
+  const { error } = await sb.from('stipendi_anno').delete().eq('id', r.id);
+  if (error) { showToast('❌ ' + error.message, 'error'); return; }
+  if (tipoAll) {
+    await sb.from('squadre').update({ stip_all: null }).eq('id', r.squadra_id);
+    const i = squadreDB.findIndex(z => String(z.id) === String(r.squadra_id)); if (i >= 0) squadreDB[i].stip_all = null;
+  } else if (r.giocatore_id) {
+    let q = await sb.from('giocatori').update({ stipendio: null }).eq('id', r.giocatore_id);
+    if (q.error) await sb.from('giocatori').update({ stipendio: 0 }).eq('id', r.giocatore_id);
+    const i = giocatoriDB.findIndex(z => String(z.id) === String(r.giocatore_id)); if (i >= 0) giocatoriDB[i] = { ...giocatoriDB[i], stipendio: null };
+  }
+  showToast('🗑 ' + r.nome + ' tolto');
+  await renderBilancio();
+}
+
+function apriStipendioManuale() {
+  if (!adminLoggato) return;
+  const m = _bilModal('modal-stipendio-manuale', '➕ AGGIUNGI STIPENDIO', 'stipendio-manuale-body');
+  stipManGid = null;
+  const sq = squadreDB.find(z => String(z.id) === String(bilSqSel));
+  const stile = "width:100%;padding:10px;border-radius:8px;background:var(--grigio-scuro);color:var(--testo);border:1px solid var(--grigio-chiaro);font-size:14px;margin-bottom:10px";
+  document.getElementById('stipendio-manuale-body').innerHTML = `
+    <div style="font-size:12px;color:var(--testo-dim);margin-bottom:10px">Rosa ${bilAnnoSel - 1}</div>
+    <select id="sm-tipo" onchange="stipManTipo()" style="${stile}"><option value="calciatore">Calciatore</option><option value="allenatore">Allenatore di ${_bilEsc(sq ? sq.nome : '')}</option></select>
+    <div id="sm-cal">
+      <input id="sm-cerca" type="text" placeholder="Cerca il giocatore per nome..." oninput="stipManCerca(this.value)" style="${stile};margin-bottom:4px">
+      <div id="sm-res"></div>
+      <div id="sm-scelto" style="font-size:13px;color:var(--verde);margin:6px 0 10px"></div>
+    </div>
+    <div id="sm-all" style="display:none"><input id="sm-nome" type="text" placeholder="Nome dell'allenatore" value="${_bilEsc(sq && sq.allenatore ? sq.allenatore : '')}" style="${stile}"></div>
+    <input id="sm-importo" type="text" placeholder="Stipendio, es. 2,5 (milioni) o 450K" style="${stile}">
+    <button onclick="stipAggiungiManuale()" style="width:100%;background:var(--oro);color:var(--nero);font-family:'Bebas Neue',sans-serif;font-size:18px;letter-spacing:1px;padding:12px;border-radius:10px;border:none;cursor:pointer">AGGIUNGI</button>`;
+  m.classList.add('open');
+}
+function stipManTipo() {
+  const all = document.getElementById('sm-tipo').value === 'allenatore';
+  document.getElementById('sm-cal').style.display = all ? 'none' : 'block';
+  document.getElementById('sm-all').style.display = all ? 'block' : 'none';
+}
+function stipManCerca(q) {
+  const box = document.getElementById('sm-res');
+  const n = _stipNorm(q);
+  if (n.length < 2) { box.innerHTML = ''; return; }
+  const t = giocatoriDB.filter(g => g.squadra_id && _stipNorm(g.nome).includes(n)).slice(0, 8);
+  box.innerHTML = t.length ? t.map(g => {
+    const sq = squadreDB.find(s => String(s.id) === String(g.squadra_id));
+    return `<button onclick="stipManScegli('${g.id}')" style="display:block;width:100%;text-align:left;margin-top:4px;padding:8px;border-radius:6px;background:var(--grigio-scuro);color:var(--testo);border:1px solid var(--grigio-chiaro);font-size:13px;cursor:pointer">${_bilEsc(g.nome)} <span style="color:var(--testo-dim)">· ${_bilEsc(sq ? sq.nome : '?')}</span></button>`;
+  }).join('') : '<div style="font-size:12px;color:var(--testo-dim);padding:6px 0">Nessun giocatore trovato</div>';
+}
+function stipManScegli(gid) {
+  stipManGid = gid;
+  const g = giocatoriDB.find(z => String(z.id) === String(gid));
+  const sq = g && squadreDB.find(s => String(s.id) === String(g.squadra_id));
+  document.getElementById('sm-res').innerHTML = '';
+  document.getElementById('sm-scelto').textContent = g ? `✓ ${g.nome} · ${sq ? sq.nome : '?'}` : '';
+}
+
+async function stipAggiungiManuale() {
+  if (!adminLoggato) return;
+  const anno = bilAnnoSel;
+  const eur = _stipParse((document.getElementById('sm-importo') || {}).value);
+  if (!(eur > 0)) { showToast('❌ Scrivi lo stipendio (es. 2,5)', 'error'); return; }
+  await caricaStipendiAnno();
+  const bloccata = id => stipendiAnno.some(r => r.anno === anno && r.pagato && String(r.squadra_id) === String(id));
+  const tipo = document.getElementById('sm-tipo').value;
+  let riga;
+  if (tipo === 'allenatore') {
+    const sq = squadreDB.find(z => String(z.id) === String(bilSqSel));
+    if (!sq) return;
+    if (bloccata(sq.id)) { showToast('⚠️ Stipendi già pagati per questa squadra', 'error'); return; }
+    const nome = (document.getElementById('sm-nome').value || '').trim() || sq.allenatore || 'Allenatore';
+    await sb.from('stipendi_anno').delete().eq('anno', anno).eq('pagato', false).eq('squadra_id', String(sq.id)).eq('tipo', 'allenatore');
+    riga = { anno, squadra_id: String(sq.id), tipo: 'allenatore', giocatore_id: null, nome, stipendio: eur, pagato: false };
+    await sb.from('squadre').update({ stip_all: eur / 1e6 }).eq('id', sq.id);
+    sq.stip_all = eur / 1e6;
+  } else {
+    const g = giocatoriDB.find(z => String(z.id) === String(stipManGid));
+    if (!g) { showToast('❌ Scegli il giocatore dalla ricerca', 'error'); return; }
+    if (!g.squadra_id) { showToast('⚠️ Il giocatore non è in nessuna squadra', 'error'); return; }
+    if (bloccata(g.squadra_id)) { showToast('⚠️ Stipendi già pagati per la sua squadra', 'error'); return; }
+    await sb.from('stipendi_anno').delete().eq('anno', anno).eq('pagato', false).eq('giocatore_id', String(g.id));
+    riga = { anno, squadra_id: String(g.squadra_id), tipo: 'calciatore', giocatore_id: String(g.id), nome: g.nome, stipendio: Math.round(eur), pagato: false };
+    const m = Math.round(eur / 1e4) / 100;
+    await sb.from('giocatori').update({ stipendio: m }).eq('id', g.id);
+    const i = giocatoriDB.findIndex(z => String(z.id) === String(g.id)); if (i >= 0) giocatoriDB[i] = { ...giocatoriDB[i], stipendio: m };
+  }
+  const { error } = await sb.from('stipendi_anno').insert(riga);
+  if (error) { showToast('❌ ' + error.message, 'error'); return; }
+  document.getElementById('modal-stipendio-manuale').classList.remove('open');
+  showToast('✅ ' + riga.nome + ' aggiunto');
+  await renderBilancio();
+}
+
 function _bilStipendiHtml(sq) {
   const chiusura = _bilAnnoChiusura();
   const anni = Array.from(new Set(stipendiAnno.map(r => r.anno).concat([0, 1, 2, 3, 4].map(n => chiusura + n)))).sort((a, b) => a - b);
@@ -377,9 +504,9 @@ function _bilStipendiHtml(sq) {
   const pagati = righe.length > 0 && righe.every(r => r.pagato);
   const ultimo = righe.reduce((m, r) => { const d = r.aggiornato_il ? new Date(r.aggiornato_il).getTime() : 0; return d > m ? d : m; }, 0);
   const riga = r => `
-    <div style="display:flex;justify-content:space-between;gap:8px;padding:8px 0;border-top:1px solid var(--grigio-chiaro);font-size:13px">
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px 0;border-top:1px solid var(--grigio-chiaro);font-size:13px">
       <span style="min-width:0;word-break:break-word">${_bilEsc(r.nome)}</span>
-      <span style="font-family:'Space Mono',monospace;font-weight:700;white-space:nowrap">${_bilM(r.stipendio || 0)}</span>
+      <span style="display:flex;align-items:center;gap:10px"><span style="font-family:'Space Mono',monospace;font-weight:700;white-space:nowrap">${_bilM(r.stipendio || 0)}</span>${adminLoggato && !r.pagato ? `<button onclick="stipRimuovi(${r.id})" title="Togli" style="background:none;border:1px solid var(--grigio-chiaro);color:var(--rosso);border-radius:6px;width:28px;height:28px;cursor:pointer;font-size:14px">✕</button>` : ''}</span>
     </div>`;
   return `
     <div style="background:var(--grigio);border:1px solid var(--grigio-chiaro);border-radius:14px;padding:14px;margin-bottom:16px">
@@ -396,7 +523,8 @@ function _bilStipendiHtml(sq) {
       ${adminLoggato ? `<div style="display:flex;gap:8px;margin:8px 0">
         <button onclick="apriLettoreStipendi()" style="flex:1;background:rgba(255,215,0,0.1);color:var(--oro);border:1px solid rgba(255,215,0,0.3);font-family:'Bebas Neue',sans-serif;font-size:14px;letter-spacing:1px;padding:8px;border-radius:8px;cursor:pointer">📸 CARICA STIPENDI</button>
         <button onclick="svuotaStipendiAnno(bilAnnoSel)" style="flex:1;background:var(--grigio-scuro);color:var(--testo);border:1px solid var(--grigio-chiaro);font-family:'Bebas Neue',sans-serif;font-size:14px;letter-spacing:1px;padding:8px;border-radius:8px;cursor:pointer">🗑 SVUOTA ROSA ${bilAnnoSel - 1}</button>
-      </div>` : ''}
+      </div>
+      <button onclick="apriStipendioManuale()" style="width:100%;margin:0 0 8px;background:var(--grigio-scuro);color:var(--testo);border:1px solid var(--grigio-chiaro);font-family:'Bebas Neue',sans-serif;font-size:14px;letter-spacing:1px;padding:8px;border-radius:8px;cursor:pointer">➕ AGGIUNGI STIPENDIO A MANO</button>` : ''}
       <div style="font-size:11px;color:var(--testo-dim);margin:6px 0 4px">Rosa e stipendi della stagione ${bilAnnoSel - 1}/${String(bilAnnoSel).slice(2)}: si pagano a fine stagione, prima del mercato estate ${bilAnnoSel} e prima di aprire il nuovo bilancio.</div>
       ${righe.length ? `
         <div style="font-family:'Bebas Neue',sans-serif;font-size:14px;letter-spacing:1px;color:var(--oro);margin-top:10px">⚽ ALLENATORE</div>
@@ -410,23 +538,25 @@ function _bilStipendiHtml(sq) {
     </div>`;
 }
 
-// Un solo rigo per giorno con la somma (verde o rossa); toccando si vedono i singoli movimenti.
-// Se in quel giorno c'è un solo movimento, si mostra direttamente quello.
+// Un solo rigo per GIORNATA con la somma (verde o rossa); toccando si vedono i singoli movimenti.
+// I movimenti senza giornata (rate, svincoli, manuali...) restano uno per uno.
 function _bilGiorni(movs) {
   const gruppi = [], idx = {};
   movs.forEach(m => {
-    const k = m.d.toLocaleDateString('it-IT');
-    if (idx[k] === undefined) { idx[k] = gruppi.length; gruppi.push({ k, tot: 0, items: [] }); }
+    const k = m.g ? 'G' + m.g : 'M' + gruppi.length;   // senza giornata: ogni movimento resta da solo
+    if (idx[k] === undefined) { idx[k] = gruppi.length; gruppi.push({ k, g: m.g || null, data: m.d.toLocaleDateString('it-IT'), tot: 0, items: [] }); }
     gruppi[idx[k]].tot += m.v; gruppi[idx[k]].items.push(m);
   });
   return gruppi.map(g => {
-    if (g.items.length === 1) return _bilRigaMov(g.items[0]);
+    if (g.items.length === 1 && !g.g) return _bilRigaMov(g.items[0]);
     const col = g.tot >= 0 ? 'var(--verde)' : 'var(--rosso)';
+    const titolo = g.g ? 'Giornata ' + g.g : g.data;
+    const sotto = g.items.length + (g.items.length === 1 ? ' movimento' : ' movimenti') + (g.g ? ' · ' + g.data : '') + ' · tocca';
     return `
     <details class="bil-g" style="border-top:1px solid var(--grigio-chiaro)">
       <summary style="cursor:pointer;padding:9px 0;display:flex;justify-content:space-between;align-items:center;gap:6px">
-        <span style="min-width:0"><span style="display:block;font-size:12px;font-weight:600">${g.k}</span><span style="display:block;font-size:10px;color:var(--testo-dim);margin-top:2px">${g.items.length} movimenti · tocca per vedere</span></span>
-        <span style="font-family:'Space Mono',monospace;font-size:12px;font-weight:700;color:${col};white-space:nowrap">${_bilFm(g.tot)}</span>
+        <span style="min-width:0"><span style="display:block;font-size:13px;font-weight:700">${titolo}</span><span style="display:block;font-size:10px;color:var(--testo-dim);margin-top:2px">${sotto}</span></span>
+        <span style="font-family:'Space Mono',monospace;font-size:13px;font-weight:700;color:${col};white-space:nowrap">${_bilFm(g.tot)}</span>
       </summary>
       <div style="padding-left:8px;border-left:2px solid var(--grigio-chiaro);margin-bottom:6px">${g.items.map(_bilRigaMov).join('')}</div>
     </details>`;
@@ -466,15 +596,30 @@ function disegnaBilancio() {
     const rateSq = rateMercato.filter(r => r.squadra_debitrice_id === sq.id || r.squadra_creditrice_id === sq.id);
     const mercati = {};
     rateSq.forEach(r => { const m = _bilMercato(r.data_scadenza); mercati[m.k] = m.o; });
+    mercatiDB.forEach(m => { if (!(m.nome in mercati)) mercati[m.nome] = m.anno * 10 + (m.tipo === 'inverno' ? 1 : 2); });
+    _bilProssimiMercati(2).forEach(k => { if (!(k in mercati)) { const an = parseInt(k.split(' ')[1], 10); mercati[k] = an * 10 + (k.startsWith('Inverno') ? 1 : 2); } });
     const chiavi = Object.keys(mercati).sort((a, b) => mercati[a] - mercati[b]);
     if (!bilMercatoSel || !chiavi.includes(bilMercatoSel)) {
-      bilMercatoSel = chiavi.find(k => rateSq.some(r => !r.pagata && _bilMercato(r.data_scadenza).k === k)) || chiavi[chiavi.length - 1] || null;
+      const prossimo = _bilProssimiMercati(1)[0];
+      bilMercatoSel = chiavi.find(k => rateSq.some(r => !r.pagata && _bilMercato(r.data_scadenza).k === k)) || (chiavi.includes(prossimo) ? prossimo : null) || chiavi[chiavi.length - 1] || null;
     }
     const rateMer = rateSq.filter(r => _bilMercato(r.data_scadenza).k === bilMercatoSel)
       .sort((a, b) => new Date(a.data_scadenza) - new Date(b.data_scadenza));
     const totDaRicevere = rateSq.filter(r => !r.pagata && r.squadra_creditrice_id === sq.id).reduce((s, r) => s + r.importo, 0);
     const totDaPagare = rateSq.filter(r => !r.pagata && r.squadra_debitrice_id === sq.id).reduce((s, r) => s + r.importo, 0);
 
+    const mercatoCreato = mercatiDB.find(m => m.nome === bilMercatoSel);
+    const bonusMercatoHtml = (bilMercatoSel && bilMercatoSel !== 'Senza data') ? `
+        <div style="padding:10px;background:var(--grigio-scuro);border-radius:10px;margin-bottom:8px;border-left:3px solid ${mercatoCreato ? 'var(--grigio-chiaro)' : 'var(--verde)'};${mercatoCreato ? 'opacity:0.75' : ''}">
+          <div style="font-size:12px;font-weight:600">Bonus mercato</div>
+          <div style="font-size:10px;color:var(--testo-dim);margin-top:2px">Per tutte le squadre</div>
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;margin-top:6px;flex-wrap:wrap">
+            <div style="font-family:'Space Mono',monospace;font-size:13px;font-weight:700;color:var(--verde)">+${_bilM(BONUS_MERCATO)}</div>
+            ${mercatoCreato
+              ? `<span style="font-size:9px;padding:2px 8px;border-radius:999px;background:rgba(0,255,135,0.12);color:var(--verde);border:1px solid rgba(0,255,135,0.3);white-space:nowrap">✓ GIÀ ACCREDITATO</span>`
+              : `<span style="font-size:9px;padding:2px 8px;border-radius:999px;background:rgba(255,215,0,0.12);color:var(--oro);border:1px solid rgba(255,215,0,0.3);white-space:nowrap">IN ARRIVO</span>`}
+          </div>
+        </div>` : '';
     const righeRate = rateMer.map(r => {
       const deb = r.squadra_debitrice_id === sq.id;
       const ctrl = squadreDB.find(s => s.id === (deb ? r.squadra_creditrice_id : r.squadra_debitrice_id));
@@ -505,9 +650,9 @@ function disegnaBilancio() {
       mov.push({ d: new Date(m.created_at), t: m.descrizione, v: m.importo });
     });
     eventiSponsor.filter(e => String(e.squadra_id) === String(sq.id) && e.soldi).forEach(e => {
-      mov.push({ d: new Date(e.created_at || Date.now()), t: (e.nome_sponsor || e.tipo_sponsor || 'Incasso') + (e.giornata ? ' · giornata ' + e.giornata : ''), v: e.soldi });
+      mov.push({ d: new Date(e.created_at || Date.now()), t: (e.nome_sponsor || e.tipo_sponsor || 'Incasso') + (e.giornata ? ' · giornata ' + e.giornata : ''), v: e.soldi, g: e.giornata || null });
     });
-    mov.sort((a, b) => b.d - a.d);
+    mov.sort((a, b) => (b.d - a.d) || ((b.g || 0) - (a.g || 0)));
     const limite = Date.now() - 30 * 86400000;
     const recenti = mov.filter(m => m.d.getTime() >= limite);
     const vecchi = mov.filter(m => m.d.getTime() < limite);
@@ -530,7 +675,7 @@ function disegnaBilancio() {
             <select onchange="bilSelMercato(this.value)" style="width:100%;margin-bottom:10px;padding:8px;border-radius:8px;background:var(--grigio-scuro);color:var(--testo);border:1px solid var(--grigio-chiaro);font-size:12px">
               ${chiavi.map(k => `<option value="${_bilEsc(k)}" ${k === bilMercatoSel ? 'selected' : ''}>Mercato ${_bilEsc(k)}</option>`).join('')}
             </select>
-            <div style="max-height:340px;overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch;padding-right:2px">${righeRate || '<div style="font-size:11px;color:var(--testo-dim)">Nessuna rata in questo mercato</div>'}</div>
+            <div style="max-height:340px;overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch;padding-right:2px">${bonusMercatoHtml}${righeRate || '<div style="font-size:11px;color:var(--testo-dim)">Nessuna rata in questo mercato</div>'}</div>
           ` : '<div style="font-size:11px;color:var(--testo-dim)">Nessuna rata</div>'}
         </div>
 
@@ -930,6 +1075,7 @@ function renderTabRate(container) {
       <div style="font-family:'Bebas Neue',sans-serif;font-size:14px;color:var(--testo-dim);letter-spacing:1px">RATE IN SOSPESO (${nonPagate.length})</div>
       <button onclick="apriAdminBilancioRate()" style="background:var(--verde);color:var(--nero);font-family:'Bebas Neue',sans-serif;font-size:13px;letter-spacing:1px;padding:6px 14px;border-radius:8px;border:none;cursor:pointer">+ NUOVA RATA</button>
     </div>
+    ${adminLoggato ? `<button onclick="apriNuovoMercato()" style="width:100%;margin-bottom:8px;background:rgba(0,255,135,0.1);color:var(--verde);border:1px solid rgba(0,255,135,0.3);font-family:'Bebas Neue',sans-serif;font-size:14px;letter-spacing:1px;padding:8px;border-radius:8px;cursor:pointer">➕ NUOVO MERCATO (+50M a tutte le squadre)</button>` : ''}
     ${adminLoggato ? `<button onclick="importaVecchieRate()" style="width:100%;margin-bottom:12px;background:rgba(255,215,0,0.1);color:var(--oro);border:1px solid rgba(255,215,0,0.3);font-family:'Bebas Neue',sans-serif;font-size:14px;letter-spacing:1px;padding:8px;border-radius:8px;cursor:pointer">📥 IMPORTA VECCHIE RATE (dalle trattative)</button>` : ''}
     <div id="form-nuova-rata" style="display:none;background:var(--grigio-scuro);border-radius:10px;padding:14px;margin-bottom:14px"></div>
 
@@ -968,6 +1114,59 @@ function renderTabRate(container) {
           <div style="font-size:12px;color:var(--verde)">${fmtBudget(r.importo)} ✅</div>
         </div>`;
     }).join('')}`;
+}
+
+// ===== NUOVO MERCATO: ogni sessione dà 50M a tutte le squadre =====
+function _bilModal(id, titolo, bodyId) {
+  let m = document.getElementById(id);
+  if (!m) {
+    m = document.createElement('div'); m.className = 'modal-overlay'; m.id = id;
+    m.setAttribute('onclick', `closeModal('${id}',event)`);
+    m.innerHTML = `<div class="modal" style="border-color:var(--oro);max-width:480px">
+      <div class="modal-header"><div class="modal-title" style="color:var(--oro)">${titolo}</div>
+      <button class="modal-close" onclick="document.getElementById('${id}').classList.remove('open')">×</button></div>
+      <div style="padding:16px" id="${bodyId}"></div></div>`;
+    document.body.appendChild(m);
+  }
+  return m;
+}
+
+function apriNuovoMercato() {
+  if (!adminLoggato) return;
+  const m = _bilModal('modal-nuovo-mercato', '➕ NUOVO MERCATO', 'nuovo-mercato-body');
+  const prossimo = _bilProssimiMercati(1)[0] || 'Inverno ' + (new Date().getFullYear() + 1);
+  const stile = "width:100%;padding:10px;border-radius:8px;background:var(--grigio-scuro);color:var(--testo);border:1px solid var(--grigio-chiaro);font-size:14px;margin-bottom:10px";
+  document.getElementById('nuovo-mercato-body').innerHTML = `
+    <div style="font-size:13px;color:var(--testo-dim);line-height:1.5;margin-bottom:12px">Crea la sessione di mercato e accredita <b>${_bilM(BONUS_MERCATO)}</b> a tutte le ${squadreDB.length} squadre. Ogni mercato si può creare una volta sola.</div>
+    <select id="nm-tipo" style="${stile}"><option value="inverno" ${prossimo.startsWith('Inverno') ? 'selected' : ''}>Invernale (1 gennaio - 2 febbraio)</option><option value="estate" ${prossimo.startsWith('Estate') ? 'selected' : ''}>Estivo (1 luglio - 1 settembre)</option></select>
+    <input id="nm-anno" type="number" value="${prossimo.split(' ')[1]}" style="${stile}">
+    <button onclick="creaMercato()" style="width:100%;background:var(--oro);color:var(--nero);font-family:'Bebas Neue',sans-serif;font-size:18px;letter-spacing:1px;padding:12px;border-radius:10px;border:none;cursor:pointer">CREA E ACCREDITA</button>`;
+  m.classList.add('open');
+}
+
+async function creaMercato() {
+  if (!adminLoggato) return;
+  const tipo = document.getElementById('nm-tipo').value;
+  const anno = parseInt(document.getElementById('nm-anno').value, 10);
+  if (!anno || anno < 2026 || anno > 2040) { showToast('❌ Anno non valido', 'error'); return; }
+  const nome = (tipo === 'inverno' ? 'Inverno ' : 'Estate ') + anno;
+  if (mercatiDB.some(m => m.nome === nome)) { showToast('⚠️ Il Mercato ' + nome + ' è già stato creato', 'error'); return; }
+  if (!confirm(`Creo il Mercato ${nome} e accredito ${_bilM(BONUS_MERCATO)} a ${squadreDB.length} squadre?\n\nSi fa una volta sola.`)) return;
+  // prima si segna il mercato (nome unico): se qualcuno lo ha già creato, ci si ferma e non si paga due volte
+  const { error: eIns } = await sb.from('mercati').insert({ nome, tipo, anno });
+  if (eIns) { showToast(/duplicate|unique|23505/i.test(eIns.message || '') ? '⚠️ Mercato già creato' : '❌ ' + eIns.message, 'error'); return; }
+  const falliti = [];
+  for (const sq of squadreDB) {
+    const prima = sq.budget || 0;
+    const { error } = await sb.from('squadre').update({ budget: prima + BONUS_MERCATO }).eq('id', sq.id);
+    if (error) { falliti.push(sq.nome); continue; }
+    sq.budget = prima + BONUS_MERCATO;
+    await registraMovimento(sq.id, 'Bonus Mercato ' + nome, BONUS_MERCATO, prima);
+  }
+  document.getElementById('modal-nuovo-mercato').classList.remove('open');
+  await renderBilancio();
+  if (falliti.length) alert('⚠️ Mercato creato, ma i 50M NON sono arrivati a:\n' + falliti.join('\n') + '\n\nDaglieli con un movimento manuale.');
+  else showToast(`✅ Mercato ${nome} creato: ${_bilM(BONUS_MERCATO)} a ${squadreDB.length} squadre`);
 }
 
 // Una volta sola: copia nel nuovo bilancio le rate NON pagate rimaste dentro le vecchie trattative.

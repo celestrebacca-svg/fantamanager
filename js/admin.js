@@ -207,6 +207,7 @@ async function annullaAmpliamentoAdmin(){
     const nuoviAmpliamenti=Math.max(0,(sq.ampliamenti_stadio||0)-1);
     const{error}=await sb.from('squadre').update({capienza_stadio:nuovaCapienza,budget:nuovoBudget,ampliamenti_stadio:nuoviAmpliamenti}).eq('id',sqId);
     if(error) throw error;
+    if(typeof registraMovimento==='function') registraMovimento(sqId,'Rimborso ampliamento stadio annullato',3500000,sq.budget||0);
     const idx=squadreDB.findIndex(s=>s.id===sqId);
     if(idx>=0){squadreDB[idx].capienza_stadio=nuovaCapienza;squadreDB[idx].budget=nuovoBudget;squadreDB[idx].ampliamenti_stadio=nuoviAmpliamenti;}
     if(utenteLoggato&&utenteLoggato.id===sqId){utenteLoggato.capienza_stadio=nuovaCapienza;utenteLoggato.budget=nuovoBudget;utenteLoggato.ampliamenti_stadio=nuoviAmpliamenti;}
@@ -227,6 +228,7 @@ async function annullaFastFoodAdmin(){
     const nuovoBudget=(sq.budget||0)+ffAttuale.costo;
     const{error}=await sb.from('squadre').update({fastfood_livello:nuovoLivello,budget:nuovoBudget}).eq('id',sqId);
     if(error) throw error;
+    if(typeof registraMovimento==='function') registraMovimento(sqId,'Rimborso fast food annullato',ffAttuale.costo,sq.budget||0);
     const idx=squadreDB.findIndex(s=>s.id===sqId);
     if(idx>=0){squadreDB[idx].fastfood_livello=nuovoLivello;squadreDB[idx].budget=nuovoBudget;}
     if(utenteLoggato&&utenteLoggato.id===sqId){utenteLoggato.fastfood_livello=nuovoLivello;utenteLoggato.budget=nuovoBudget;}
@@ -245,6 +247,7 @@ async function annullaUpgradeKitAdmin(){
     const nuovoBudget=(sq.budget||0)+60000000;
     const{error}=await sb.from('squadre').update({maglie,budget:nuovoBudget}).eq('id',sqId);
     if(error) throw error;
+    if(typeof registraMovimento==='function') registraMovimento(sqId,'Rimborso upgrade kit annullato',60000000,sq.budget||0);
     const idx=squadreDB.findIndex(s=>s.id===sqId);
     if(idx>=0){squadreDB[idx].maglie=maglie;squadreDB[idx].budget=nuovoBudget;}
     if(utenteLoggato&&utenteLoggato.id===sqId){utenteLoggato.maglie=maglie;utenteLoggato.budget=nuovoBudget;}
