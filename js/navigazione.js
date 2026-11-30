@@ -79,6 +79,7 @@ function showSection(nome,btn){
   else if(nome==='competizioni') renderCompetizioni();
   else if(nome==='museo') renderMuseo();
   else if(nome==='mercato') renderTrattative();
+  else if(nome==='trasferimenti') renderTrasferimenti();
   else if(nome==='classifica') renderClassifica();
   else if(nome==='stadio') renderStadio();
   else if(nome==='social') renderSocial();

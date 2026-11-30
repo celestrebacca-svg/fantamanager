@@ -51,6 +51,13 @@ function renderTrattative(){
 // TRASFERIMENTO - usa sempre squadra_cedente_id
 // e squadra_acquirente_id che sono fissi nel DB
 // ══════════════════════════════════════════════
+// Chi PAGA e chi INCASSA i soldi: contano le squadre salvate nella trattativa (offerente = paga,
+// ricevente = incassa), che si scambiano da sole quando nel modulo si sceglie "ricevo".
+// Se mancano, si usano acquirente e cedente come prima.
+function _squadrePagamento(t){
+  return { paga: t.squadra_offerente_id || t.squadra_acquirente_id, incassa: t.squadra_ricevente_id || t.squadra_cedente_id };
+}
+
 // Quanto si paga SUBITO all'approvazione. Senza rate: tutto l'importo.
 // Con rate: solo l'acconto (se non c'è, importo totale meno la somma delle rate).
 function _importoImmediatoTrattativa(t){
@@ -171,18 +178,19 @@ async function eseguiTrasferimento(t){
   }
 
   // ── BUDGET ──
+  const { paga: pagaId, incassa: incassaId } = _squadrePagamento(t);
   const importo = _importoImmediatoTrattativa(t);
   if(importo>0){
-    const sqAcqDB = squadreDB.find(s=>s.id===sqAcquirente);
-    const sqCedDB = squadreDB.find(s=>s.id===sqCedente);
+    const sqAcqDB = squadreDB.find(s=>s.id===pagaId);
+    const sqCedDB = squadreDB.find(s=>s.id===incassaId);
     const g = giocatoriDB.find(x=>String(x.id)===String(t.giocatore_id));
     const nomeG = g?g.nome:'Giocatore';
-    if(sqAcqDB){ sqAcqDB.budget=(sqAcqDB.budget||0)-importo; await sb.from('squadre').update({budget:sqAcqDB.budget}).eq('id',sqAcquirente); }
-    if(sqCedDB){ sqCedDB.budget=(sqCedDB.budget||0)+importo; await sb.from('squadre').update({budget:sqCedDB.budget}).eq('id',sqCedente); }
+    if(sqAcqDB){ sqAcqDB.budget=(sqAcqDB.budget||0)-importo; await sb.from('squadre').update({budget:sqAcqDB.budget}).eq('id',pagaId); }
+    if(sqCedDB){ sqCedDB.budget=(sqCedDB.budget||0)+importo; await sb.from('squadre').update({budget:sqCedDB.budget}).eq('id',incassaId); }
     try{
       await sb.from('movimenti_budget').insert([
-        {squadra_id:sqAcquirente,importo:-importo,tipo:'uscita',descrizione:`${t.tipo}: ${nomeG}`,saldo_prima:(sqAcqDB?.budget||0)+importo,saldo_dopo:(sqAcqDB?.budget||0)},
-        {squadra_id:sqCedente,importo:importo,tipo:'entrata',descrizione:`${t.tipo}: ${nomeG}`,saldo_prima:(sqCedDB?.budget||0)-importo,saldo_dopo:(sqCedDB?.budget||0)}
+        {squadra_id:pagaId,importo:-importo,tipo:'uscita',descrizione:`${t.tipo}: ${nomeG}`,saldo_prima:(sqAcqDB?.budget||0)+importo,saldo_dopo:(sqAcqDB?.budget||0)},
+        {squadra_id:incassaId,importo:importo,tipo:'entrata',descrizione:`${t.tipo}: ${nomeG}`,saldo_prima:(sqCedDB?.budget||0)-importo,saldo_dopo:(sqCedDB?.budget||0)}
       ]);
     }catch(e){console.warn('Log budget:',e);}
   }
@@ -196,7 +204,7 @@ async function eseguiTrasferimento(t){
     if(!giaCreate.length){
       const righe=rateT.map((r,i)=>({
         descrizione:`Rata ${i+1}/${rateT.length}: ${nomeR}`,
-        squadra_debitrice_id:sqAcquirente, squadra_creditrice_id:sqCedente,
+        squadra_debitrice_id:pagaId, squadra_creditrice_id:incassaId,
         importo:parseFloat(r.importo), data_scadenza:r.data, pagata:false,
         stagione:STAGIONE_CORRENTE, trattativa_id:String(t.id)
       }));
@@ -266,10 +274,11 @@ async function annullaTrattativa(id){
 
     const impImm=_importoImmediatoTrattativa(t);
     if(impImm>0){
-      const sqAcqDB=squadreDB.find(s=>s.id===sqAcquirente);
-      const sqCedDB=squadreDB.find(s=>s.id===sqCedente);
-      if(sqAcqDB){sqAcqDB.budget=(sqAcqDB.budget||0)+impImm;await sb.from('squadre').update({budget:sqAcqDB.budget}).eq('id',sqAcquirente);}
-      if(sqCedDB){sqCedDB.budget=(sqCedDB.budget||0)-impImm;await sb.from('squadre').update({budget:sqCedDB.budget}).eq('id',sqCedente);}
+      const { paga: pagaId, incassa: incassaId } = _squadrePagamento(t);
+      const sqAcqDB=squadreDB.find(s=>s.id===pagaId);
+      const sqCedDB=squadreDB.find(s=>s.id===incassaId);
+      if(sqAcqDB){sqAcqDB.budget=(sqAcqDB.budget||0)+impImm;await sb.from('squadre').update({budget:sqAcqDB.budget}).eq('id',pagaId);}
+      if(sqCedDB){sqCedDB.budget=(sqCedDB.budget||0)-impImm;await sb.from('squadre').update({budget:sqCedDB.budget}).eq('id',incassaId);}
     }
     // Rate create da questa trattativa e non ancora pagate: vengono tolte (quelle già pagate restano)
     try{
@@ -288,4 +297,177 @@ async function annullaTrattativa(id){
     showToast('❌ '+e.message,'error');
     console.error('Errore annulla:', e);
   }
+}
+
+// ══════════════════════════════════════════════
+// TABELLA TRASFERIMENTI — visibile a tutti, con ogni dettaglio
+// (trattative approvate o completate: prezzo, acconto, rate, bonus, clausole...)
+// ══════════════════════════════════════════════
+let trfCerca='', trfSq='', trfTipo='';
+
+function _trfEsc(t){ return String(t==null?'':t).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+function _trfNomeSq(id){ const s=squadreDB.find(x=>String(x.id)===String(id)); return s?s.nome:'?'; }
+function _trfNomeG(id){ const g=giocatoriDB.find(x=>String(x.id)===String(id)); return g?g.nome:'Giocatore'; }
+function _trfDataIt(d){ const x=new Date(d); return isNaN(x)?'—':x.toLocaleDateString('it-IT'); }
+function _trfM(v){ return typeof fmtM==='function'?fmtM(v):String(v); }
+
+// Sessione di mercato di una data: invernale 1 gennaio - 2 febbraio, estivo 1 luglio - 1 settembre.
+// Una data fuori dalle finestre appartiene al mercato successivo (es. novembre 2026 -> Inverno 2027).
+function _trfSessione(d){
+  const x=new Date(d), m=x.getMonth()+1, g=x.getDate(), y=x.getFullYear();
+  if(m===1||(m===2&&g<=2)) return {k:'Inverno '+y,o:y*10+1};
+  if(m<=8||(m===9&&g<=1)) return {k:'Estate '+y,o:y*10+2};
+  return {k:'Inverno '+(y+1),o:(y+1)*10+1};
+}
+
+// Una rata è pagata se lo dice la tabella rate_mercato (pagamento automatico) o, per le vecchie, il campo nella trattativa
+function _trfRataPagata(t,r){
+  const rm=(typeof rateMercato!=='undefined'?rateMercato:[]).find(x=>String(x.trattativa_id)===String(t.id)
+    &&Number(x.importo)===Number(r.importo)&&String(x.data_scadenza).slice(0,10)===String(r.data).slice(0,10));
+  return rm?!!rm.pagata:!!r.pagata;
+}
+
+function _trfGiocatori(t){
+  const tipo=t.tipo||'';
+  if(tipo.includes('Scambio')){
+    const suoi=(t.giocatori_ids_richiesti&&t.giocatori_ids_richiesti.length)?t.giocatori_ids_richiesti:(t.giocatore_id?[t.giocatore_id]:[]);
+    const miei=t.giocatori_cambio_ids||[];
+    return { scambio:true, a:suoi, b:miei };
+  }
+  return { scambio:false, a:t.giocatore_id?[t.giocatore_id]:[], b:[] };
+}
+
+function renderTrasferimenti(){
+  const c=document.getElementById('trasferimenti-contenuto');
+  if(!c) return;
+  const stile="width:100%;padding:9px;border-radius:8px;background:var(--grigio-scuro);color:var(--testo);border:1px solid var(--grigio-chiaro);font-size:13px";
+  c.innerHTML=`
+    <div style="font-size:12px;color:var(--testo-dim);margin-bottom:8px">Tutti i trasferimenti della lega, con prezzo, rate e clausole. Tocca un trasferimento per aprirlo.</div>
+    <input type="text" placeholder="Cerca un giocatore o una squadra..." value="${_trfEsc(trfCerca)}" oninput="trfCerca=this.value;disegnaListaTrasferimenti()" style="${stile};margin-bottom:8px">
+    <div style="display:flex;gap:8px;margin-bottom:8px">
+      <select onchange="trfSq=this.value;disegnaListaTrasferimenti()" style="${stile}"><option value="">Tutte le squadre</option>${squadreDB.map(s=>`<option value="${s.id}" ${String(s.id)===String(trfSq)?'selected':''}>${_trfEsc(s.nome)}</option>`).join('')}</select>
+      <select onchange="trfTipo=this.value;disegnaListaTrasferimenti()" style="${stile}">
+        ${[['','Tutti i tipi'],['Definitivo','Definitivo'],['Scambio','Scambio'],['Prestito','Prestito']].map(o=>`<option value="${o[0]}" ${o[0]===trfTipo?'selected':''}>${o[1]}</option>`).join('')}
+      </select>
+    </div>
+    <style>.trf>summary{list-style:none}.trf>summary::-webkit-details-marker{display:none}</style>
+    <div id="trf-lista"></div>`;
+  disegnaListaTrasferimenti();
+}
+
+function disegnaListaTrasferimenti(){
+  const box=document.getElementById('trf-lista');
+  if(!box) return;
+  const q=String(trfCerca||'').toLowerCase().trim();
+  let lista=trattativeDB.filter(t=>t.stato==='approvata'||t.stato==='completata')
+    .sort((a,b)=>new Date(b.created_at)-new Date(a.created_at));
+  if(trfSq) lista=lista.filter(t=>[t.squadra_cedente_id,t.squadra_acquirente_id,t.squadra_offerente_id,t.squadra_ricevente_id].some(x=>String(x)===String(trfSq)));
+  if(trfTipo) lista=lista.filter(t=>(t.tipo||'').includes(trfTipo)||(trfTipo==='Definitivo'&&(t.tipo||'').includes('Titolo')));
+  if(q) lista=lista.filter(t=>{
+    const g=_trfGiocatori(t);
+    const testo=[...g.a,...g.b].map(_trfNomeG).concat([_trfNomeSq(t.squadra_cedente_id),_trfNomeSq(t.squadra_acquirente_id)]).join(' ').toLowerCase();
+    return testo.includes(q);
+  });
+  const filtrato=!!(q||trfSq||trfTipo);
+  const gruppi={};
+  lista.forEach(t=>{ const se=_trfSessione(t.created_at); (gruppi[se.k]=gruppi[se.k]||{o:se.o,items:[]}).items.push(t); });
+  const corrente=_trfSessione(new Date());
+  const nTr=n=>`${n} trasferiment${n===1?'o':'i'}`;
+  const archivio=Object.keys(gruppi).filter(k=>k!==corrente.k).sort((a,b)=>gruppi[b].o-gruppi[a].o);
+  const inCorso=(gruppi[corrente.k]||{items:[]}).items;
+  if(!lista.length){ box.innerHTML=filtrato?'<div class="empty">Nessun trasferimento trovato</div>':`<div class="empty">Nessun trasferimento ancora</div>`; return; }
+  const sty="background:var(--grigio);border:1px solid var(--grigio-chiaro);border-radius:14px;margin-bottom:10px";
+  box.innerHTML=`
+    <div style="display:flex;justify-content:space-between;align-items:baseline;gap:8px;margin:4px 0 8px">
+      <div style="font-family:'Bebas Neue',sans-serif;font-size:20px;letter-spacing:1px;color:var(--verde)">MERCATO ${_trfEsc(corrente.k.toUpperCase())}</div>
+      <div style="font-size:11px;color:var(--testo-dim)">sessione in corso · ${nTr(inCorso.length)}</div>
+    </div>
+    ${inCorso.length?inCorso.map(_trfCard).join(''):'<div class="empty" style="margin-bottom:10px">Nessun trasferimento in questa sessione, per ora</div>'}
+    ${archivio.length?`
+    <details ${filtrato?'open':''} style="${sty};margin-top:14px">
+      <summary style="cursor:pointer;padding:12px;font-family:'Bebas Neue',sans-serif;font-size:18px;letter-spacing:1px">📁 ARCHIVIO <span style="font-family:'DM Sans',sans-serif;font-size:11px;color:var(--testo-dim);letter-spacing:0">· ${archivio.length} sessione${archivio.length===1?'':'i'}</span></summary>
+      <div style="padding:0 10px 4px">
+        ${archivio.map(k=>`
+        <details ${filtrato?'open':''} style="background:var(--grigio-scuro);border:1px solid var(--grigio-chiaro);border-radius:12px;margin-bottom:10px">
+          <summary style="cursor:pointer;padding:10px 12px;display:flex;justify-content:space-between;align-items:baseline;gap:8px"><span style="font-family:'Bebas Neue',sans-serif;font-size:17px;letter-spacing:1px">MERCATO ${_trfEsc(k.toUpperCase())}</span><span style="font-size:11px;color:var(--testo-dim)">${nTr(gruppi[k].items.length)}</span></summary>
+          <div style="padding:0 8px 2px">${gruppi[k].items.map(_trfCard).join('')}</div>
+        </details>`).join('')}
+      </div>
+    </details>`:''}`;
+}
+
+function _trfCard(t){
+  const tipo=t.tipo||'';
+  const col=tipo.includes('Scambio')?['#4da3ff','rgba(77,163,255,0.1)','rgba(77,163,255,0.4)']
+    :tipo.includes('Prestito')?['var(--oro)','rgba(255,215,0,0.1)','rgba(255,215,0,0.4)']
+    :['var(--verde)','rgba(0,255,135,0.1)','rgba(0,255,135,0.4)'];
+  const g=_trfGiocatori(t);
+  const nomiA=g.a.map(_trfNomeG).join(' + ')||(t.giocatore_nome||'—');
+  const nomiB=g.b.map(_trfNomeG).join(' + ');
+  const titolo=g.scambio?`${_trfEsc(nomiA)} <span style="color:var(--testo-dim);font-size:14px">⇄</span> ${_trfEsc(nomiB||'—')}`:_trfEsc(nomiA);
+  const sq=g.scambio
+    ?`${_trfEsc(_trfNomeSq(t.squadra_cedente_id))} <span style="color:var(--testo-dim)">⇄</span> ${_trfEsc(_trfNomeSq(t.squadra_acquirente_id))}`
+    :`${_trfEsc(_trfNomeSq(t.squadra_cedente_id))} <span style="color:var(--testo-dim)">→</span> ${_trfEsc(_trfNomeSq(t.squadra_acquirente_id))}`;
+  const rate=(Array.isArray(t.rate)?t.rate:[]).filter(r=>r&&parseFloat(r.importo)>0&&r.data);
+  const nPagate=rate.filter(r=>_trfRataPagata(t,r)).length;
+  const { paga, incassa }=_squadrePagamento(t);
+  const importo=parseFloat(t.importo)||0;
+  let riepilogo;
+  if(tipo.includes('Prestito')) riepilogo=importo>0?`Prestito · ${_trfM(importo)}`:'Prestito';
+  else if(g.scambio) riepilogo=importo>0?`Conguaglio ${_trfM(importo)}`:'Scambio alla pari';
+  else riepilogo=importo>0?_trfM(importo):'Nessun importo';
+  const sub=rate.length?`${rate.length} rat${rate.length===1?'a':'e'} · ${nPagate} pagat${nPagate===1?'a':'e'}`:(t.scadenza_prestito?`fino al ${_trfDataIt(t.scadenza_prestito)}`:'');
+  const riga=(a,b)=>`<div style="display:flex;justify-content:space-between;gap:8px;padding:6px 0;border-top:1px solid var(--grigio-chiaro);font-size:13px"><span style="min-width:0;overflow-wrap:break-word">${a}</span><span style="text-align:right">${b}</span></div>`;
+  const mono=v=>`<span style="font-family:'Space Mono',monospace;font-weight:700">${v}</span>`;
+  const sez=n=>`<div style="font-size:11px;letter-spacing:.8px;text-transform:uppercase;color:var(--testo-dim);margin:12px 0 2px">${n}</div>`;
+  let det='';
+  // — pagamento —
+  const pag=[];
+  if(importo>0){
+    pag.push(riga(tipo.includes('Prestito')?'Cifra del prestito':(g.scambio?'Conguaglio':'Prezzo totale'),mono(_trfM(importo))));
+    pag.push(riga('Paga / incassa',`${_trfEsc(_trfNomeSq(paga))} <span style="color:var(--testo-dim)">→</span> ${_trfEsc(_trfNomeSq(incassa))}`));
+    if(rate.length){
+      const imm=typeof _importoImmediatoTrattativa==='function'?_importoImmediatoTrattativa(t):0;
+      pag.push(riga('Pagato subito (acconto)',mono(_trfM(imm))));
+      rate.slice().sort((a,b)=>new Date(a.data)-new Date(b.data)).forEach((r,i)=>{
+        const ok=_trfRataPagata(t,r);
+        pag.push(riga(`Rata ${i+1} · ${_trfDataIt(r.data)}`,`${mono(_trfM(parseFloat(r.importo)))} ${ok?'<span style="color:var(--verde)">✓ pagata</span>':'<span style="color:var(--oro)">⏳ da pagare</span>'}`));
+      });
+    }
+  }
+  if(pag.length) det+=sez('Pagamento')+pag.join('');
+  // — giocatori di uno scambio, uno per uno —
+  if(Array.isArray(t.giocatori_config)&&t.giocatori_config.length){
+    const gc=t.giocatori_config.map(cfg=>{
+      const cl=(cfg.clausole_recompra||[]).map(x=>`recompra ${x.anno}: ${_trfM(x.importo)}`).join(' · ');
+      return riga(_trfEsc(_trfNomeG(cfg.giocatore_id)),`${_trfEsc(cfg.tipo||'definitivo')}${cfg.valore?' · '+_trfM(cfg.valore):''}${cl?'<br><span style="color:var(--testo-dim);font-size:11px">'+_trfEsc(cl)+'</span>':''}`);
+    }).join('');
+    det+=sez('Giocatori')+gc;
+  }
+  // — bonus performance —
+  if(Array.isArray(t.bonus_performance)&&t.bonus_performance.length){
+    const nomiB={gol:'Gol',assist:'Assist',presenze:'Presenze',media_voto:'Media voto',classifica:'Classifica'};
+    det+=sez('Bonus performance')+t.bonus_performance.map(b=>riga(`${nomiB[b.tipo]||_trfEsc(b.tipo)} ${b.tipo==='classifica'?'entro il':'≥'} ${_trfEsc(b.soglia)}`,mono('+'+_trfM(typeof parseM==='function'?parseM(b.importo):b.importo)))).join('');
+  }
+  // — clausole —
+  const cla=[];
+  if(t.importo_riscatto) cla.push(riga('Riscatto'+(t.scadenza_riscatto?' entro il '+_trfDataIt(t.scadenza_riscatto):''),mono(_trfM(t.importo_riscatto))));
+  if(t.importo_recompra) cla.push(riga('Contro-riscatto'+(t.scadenza_recompra?' · '+_trfEsc(t.scadenza_recompra):''),mono(_trfM(t.importo_recompra))));
+  if(t.percentuale_rivendita) cla.push(riga('% di rivendita',`${_trfEsc(t.percentuale_rivendita)}%`));
+  if(t.scadenza_prestito) cla.push(riga('Scadenza prestito',_trfDataIt(t.scadenza_prestito)));
+  if(tipo.includes('Prestito Secco')) cla.push(riga('Lo stipendio lo paga',_trfEsc(_trfNomeSq(t.squadra_acquirente_id))));
+  if(cla.length) det+=sez('Clausole')+cla.join('');
+  if(t.note) det+=sez('Note')+`<div style="font-size:13px;color:var(--testo-dim);overflow-wrap:break-word">${_trfEsc(t.note)}</div>`;
+  det+=sez('Data')+riga('Trattativa del',_trfDataIt(t.created_at));
+  return `
+    <details class="trf" style="background:var(--grigio);border:1px solid var(--grigio-chiaro);border-radius:14px;margin-bottom:10px">
+      <summary style="cursor:pointer;padding:12px">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:6px"><span style="font-size:11px;color:var(--testo-dim)">${_trfDataIt(t.created_at)}</span>
+          <span style="font-size:10px;padding:2px 9px;border-radius:999px;border:1px solid ${col[2]};background:${col[1]};color:${col[0]};white-space:nowrap">${_trfEsc(tipo.toUpperCase())}</span></div>
+        <div style="font-family:'Bebas Neue',sans-serif;font-size:20px;letter-spacing:1px;margin-top:4px;overflow-wrap:break-word">${titolo}</div>
+        <div style="font-size:13px;margin-top:2px">${sq}</div>
+        <div style="display:flex;justify-content:space-between;align-items:baseline;gap:8px;margin-top:8px"><span style="font-family:'Space Mono',monospace;font-size:16px;font-weight:700;color:var(--oro)">${riepilogo}</span><span style="font-size:11px;color:var(--testo-dim)">${sub} ▾</span></div>
+      </summary>
+      <div style="padding:0 12px 12px">${det}</div>
+    </details>`;
 }

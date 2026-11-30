@@ -175,6 +175,9 @@ function _bilRigaMov(m) {
 // i nomi vengono abbinati ai giocatori (quelli già visti sono riconosciuti da soli) -> salvi lo stipendio
 // sui giocatori (giocatori.stipendio, in milioni) e rifai la finestra stipendi dell'anno scelto.
 let stipLetti = [];
+let stipInverno = new Map();      // giocatore -> { orig, dest } per chi è arrivato, partito o svincolato nel mercato invernale
+let stipSvincoliInv = new Set();  // svincolati proprio in quel mercato (pagano la metà la squadra che li ha lasciati)
+let stipInvAvviso = '';
 let stipFase = 'carica';
 let stipAlias = {};
 let stipMsg = '';
@@ -192,10 +195,38 @@ async function caricaAliasStipendi() {
   } catch (e) { /* tabella non ancora creata: si va avanti senza memoria */ }
 }
 
+// Regola di gennaio: chi arriva, parte o viene svincolato nel mercato invernale costa il 50% a ciascuna squadra coinvolta.
+// Si ricava dalla storia dei giocatori (storico_giocatore). Il mercato invernale dell'anno X va dal 2 settembre
+// dell'anno prima al 2 febbraio di X (una trattativa fuori dalle finestre vale dal mercato successivo).
+async function caricaStoricoInverno(anno) {
+  stipInverno = new Map(); stipSvincoliInv = new Set(); stipInvAvviso = '';
+  const da = new Date(anno - 1, 8, 2), a = new Date(anno, 1, 2, 23, 59, 59);
+  let r;
+  try {
+    r = await sb.from('storico_giocatore').select('*').order('created_at', { ascending: true }).limit(5000);
+    if (r.error) r = await sb.from('storico_giocatore').select('*').limit(5000);
+  } catch (e) { r = { error: e }; }
+  if (r.error) { stipInvAvviso = 'Non riesco a leggere la storia dei giocatori: la regola di gennaio non è stata applicata.'; return; }
+  const dati = r.data || [];
+  if (dati.length && !dati.some(e => e.created_at)) { stipInvAvviso = 'La storia dei giocatori non ha le date: la regola di gennaio non è stata applicata.'; return; }
+  const per = {};
+  dati.filter(e => ['trasferimento', 'prestito', 'scambio', 'svincolo'].includes(e.evento) && e.created_at)
+    .filter(e => { const d = new Date(e.created_at); return d >= da && d <= a; })
+    .sort((x, y) => new Date(x.created_at) - new Date(y.created_at))
+    .forEach(e => { (per[String(e.giocatore_id)] = per[String(e.giocatore_id)] || []).push(e); });
+  Object.keys(per).forEach(k => {
+    const L = per[k], orig = L[0].squadra_da || null, ult = L[L.length - 1];
+    const dest = ult.evento === 'svincolo' ? null : (ult.squadra_a || null);
+    if (String(orig || '') === String(dest || '')) return;          // è tornato dov'era: stipendio intero
+    stipInverno.set(k, { orig, dest });
+    if (!dest) stipSvincoliInv.add(k);
+  });
+}
+
 function _stipAbbina(nomeCap) {
   const n = _stipNorm(nomeCap);
   if (!n) return { gid: null, stato: 'no' };
-  const pool = giocatoriDB.filter(g => g.squadra_id).map(g => ({ g, n: _stipNorm(g.nome) }));   // solo giocatori in una squadra, niente svincolati
+  const pool = giocatoriDB.filter(g => g.squadra_id || stipSvincoliInv.has(String(g.id))).map(g => ({ g, n: _stipNorm(g.nome) }));   // giocatori in una squadra (niente svincolati, salvo quelli di gennaio)
   if (stipAlias[n] && pool.some(p => String(p.g.id) === String(stipAlias[n]))) return { gid: stipAlias[n], stato: 'ok', mem: true };
   let c = pool.filter(p => p.n === n);
   if (c.length === 1) return { gid: c[0].g.id, stato: 'ok' };
@@ -215,11 +246,11 @@ function _stipComprimi(file) {
   return new Promise((ok, ko) => {
     const url = URL.createObjectURL(file), img = new Image();
     img.onload = () => {
-      const k = Math.min(1, 2600 / Math.max(img.naturalWidth, img.naturalHeight));
+      const k = Math.min(1, 2200 / Math.max(img.naturalWidth, img.naturalHeight));
       const w = Math.round(img.naturalWidth * k), h = Math.round(img.naturalHeight * k);
       const c = document.createElement('canvas'); c.width = w; c.height = h;
       c.getContext('2d').drawImage(img, 0, 0, w, h);
-      URL.revokeObjectURL(url); ok(c.toDataURL('image/jpeg', 0.82));
+      URL.revokeObjectURL(url); ok(c.toDataURL('image/jpeg', 0.8));
     };
     img.onerror = () => { URL.revokeObjectURL(url); ko(new Error('Immagine non leggibile')); };
     img.src = url;
@@ -265,7 +296,7 @@ function disegnaLettore() {
   const no = stipLetti.map((x, i) => ({ x, i })).filter(o => o.x.stato === 'no');
   const nomeG = gid => { const g = giocatoriDB.find(z => String(z.id) === String(gid)); return g ? g.nome : '?'; };
   const riga = (o, extra) => `<div style="padding:9px 0;border-top:1px solid var(--grigio-chiaro);font-size:13px">
-      <div style="display:flex;justify-content:space-between;gap:8px"><span style="min-width:0;word-break:break-word">${_bilEsc(o.x.nomeCap)}${o.x.gid ? ' <span style="color:var(--testo-dim)">→ ' + _bilEsc(nomeG(o.x.gid)) + '</span>' : ''}</span>
+      <div style="display:flex;justify-content:space-between;gap:8px"><span style="min-width:0;word-break:break-word">${_bilEsc(o.x.nomeCap)}${o.x.gid ? ' <span style="color:var(--testo-dim)">→ ' + _bilEsc(nomeG(o.x.gid)) + '</span>' : ''}${o.x.gid && stipInverno.has(String(o.x.gid)) ? ' <span style="font-size:10px;padding:1px 6px;border-radius:999px;background:rgba(255,215,0,0.12);color:var(--oro);border:1px solid rgba(255,215,0,0.3)">½ gennaio</span>' : ''}</span>
       <span style="font-family:'Space Mono',monospace;font-weight:700;white-space:nowrap">${_bilM(o.x.eur)}</span></div>${extra || ''}</div>`;
   const cerca = i => `<input type="text" placeholder="Cerca il giocatore per nome..." oninput="stipCerca(${i},this.value)" style="width:100%;margin-top:6px;padding:8px;border-radius:8px;background:var(--grigio-scuro);color:var(--testo);border:1px solid var(--grigio-chiaro);font-size:13px"><div id="stip-res-${i}"></div>`;
   b.innerHTML = `${err}
@@ -290,19 +321,31 @@ async function stipLeggi() {
     stipMsg = `Leggo lo screenshot ${i + 1} di ${files.length}...`; disegnaLettore();
     try {
       const img = await _stipComprimi(files[i]);
-      const r = await fetch('/api/stipendi', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + (typeof SESSIONE_TOKEN !== 'undefined' && SESSIONE_TOKEN ? SESSIONE_TOKEN : '') },
-        body: JSON.stringify({ immagine: img })
-      });
-      const j = await r.json().catch(() => ({}));
-      if (!r.ok || !j.ok) throw new Error(j.error || ('Errore ' + r.status));
+      let j = null, ultimoErrore = '';
+      for (let t = 1; t <= 4; t++) {                       // se non risponde subito, riprova da solo (fino a 4 volte)
+        let r = null;
+        try {
+          r = await fetch('/api/stipendi', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + (typeof SESSIONE_TOKEN !== 'undefined' && SESSIONE_TOKEN ? SESSIONE_TOKEN : '') },
+            body: JSON.stringify({ immagine: img })
+          });
+          j = await r.json().catch(() => null);
+        } catch (e) { j = null; }
+        if (j && j.ok) break;
+        const definitivo = r && [400, 401, 403, 413, 422].includes(r.status);
+        ultimoErrore = (j && j.error) || (r ? 'Errore ' + r.status : 'Connessione assente');
+        if (definitivo || t === 4) throw new Error(ultimoErrore);
+        stipMsg = `Screenshot ${i + 1} di ${files.length}: non ha risposto, riprovo (${t + 1}/4)...`; disegnaLettore();
+        await new Promise(res => setTimeout(res, t * 3000));
+      }
       if (j.modo === 'lordo') throw new Error('Lo screenshot ' + (i + 1) + ' mostra gli stipendi LORDI: su Capology attiva RETE e rifai lo screenshot');
       if (j.valuta && j.valuta !== 'EUR') throw new Error('Lo screenshot ' + (i + 1) + ' non è in EUR: su Capology scegli EUR');
       (j.righe || []).forEach(x => righe.set(_stipNorm(x.nome), { nomeCap: x.nome, eur: x.stipendio }));
     } catch (e) { stipFase = 'carica'; stipMsg = '❌ ' + e.message; disegnaLettore(); return; }
   }
   await caricaAliasStipendi();
+  await caricaStoricoInverno(bilAnnoSel);
   stipLetti = Array.from(righe.values()).map(x => ({ ...x, ..._stipAbbina(x.nomeCap) }));
   stipFase = 'revisione'; stipMsg = '';
   disegnaLettore();
@@ -316,7 +359,7 @@ function stipCerca(i, q) {
   if (!box) return;
   const n = _stipNorm(q);
   if (n.length < 2) { box.innerHTML = ''; return; }
-  const trovati = giocatoriDB.filter(g => g.squadra_id && _stipNorm(g.nome).includes(n)).slice(0, 6);
+  const trovati = giocatoriDB.filter(g => (g.squadra_id || stipSvincoliInv.has(String(g.id))) && _stipNorm(g.nome).includes(n)).slice(0, 6);
   box.innerHTML = trovati.length ? trovati.map(g => {
     const sq = squadreDB.find(s => String(s.id) === String(g.squadra_id));
     return `<button onclick="stipScegli(${i},'${g.id}')" style="display:block;width:100%;text-align:left;margin-top:4px;padding:8px;border-radius:6px;background:var(--grigio-scuro);color:var(--testo);border:1px solid var(--grigio-chiaro);font-size:13px;cursor:pointer">${_bilEsc(g.nome)} <span style="color:var(--testo-dim)">· ${_bilEsc(sq ? sq.nome : 'senza squadra')}</span></button>`;
@@ -344,11 +387,19 @@ async function stipSalva() {
   await caricaStipendiAnno();
   const bloccate = new Set(stipendiAnno.filter(r => r.anno === anno && r.pagato).map(r => String(r.squadra_id)));
   const righe = [], esclusi = [];
+  const riga = (g, sqId, eur, nota) => righe.push({ anno, squadra_id: String(sqId), tipo: 'calciatore', giocatore_id: String(g.id), nome: g.nome + (nota ? ' (' + nota + ')' : ''), stipendio: Math.round(eur), pagato: false });
   ok.forEach(x => {
     const g = giocatoriDB.find(z => String(z.id) === String(x.gid));
-    if (!g || !g.squadra_id || bloccate.has(String(g.squadra_id))) return;
+    if (!g) return;
     if (g.lista === 'primavera' || g.promosso) { esclusi.push(g.nome); return; }     // Primavera e promosso: 0
-    righe.push({ anno, squadra_id: String(g.squadra_id), tipo: 'calciatore', giocatore_id: String(g.id), nome: g.nome, stipendio: Math.round(x.eur), pagato: false });
+    const w = stipInverno.get(String(g.id));
+    if (w) {                                                                         // regola di gennaio: metà a testa
+      if (w.dest && !bloccate.has(String(w.dest))) riga(g, w.dest, x.eur / 2, '50% · ' + (w.orig ? 'arrivato' : 'preso dagli svincolati') + ' a gennaio');
+      if (w.orig && !bloccate.has(String(w.orig))) riga(g, w.orig, x.eur / 2, '50% · ' + (w.dest ? 'ceduto' : 'svincolato') + ' a gennaio');
+      return;
+    }
+    if (!g.squadra_id || bloccate.has(String(g.squadra_id))) return;
+    riga(g, g.squadra_id, x.eur, '');
   });
   const ids = ok.map(x => String(x.gid));
   for (let k = 0; k < ids.length; k += 50) {       // se il giocatore c'era già, la riga vecchia si sostituisce
@@ -372,7 +423,9 @@ async function stipSalva() {
     try { const { error } = await sb.from('alias_capology').upsert(nuovi, { onConflict: 'nome_norm' }); if (error) aliasKo = true; } catch (e) { aliasKo = true; }
   }
   const nCal = righe.filter(r => r.tipo === 'calciatore').length;
-  showToast(errori ? `⚠️ Alcuni salvataggi non sono riusciti (${errori})` : `✅ ${nCal} giocatori aggiunti alla Rosa ${anno - 1}${esclusi.length ? ' · esclusi (Primavera/promosso): ' + esclusi.length : ''}${aliasKo ? ' · nomi non memorizzati: manca la tabella alias_capology' : ''}`);
+  const nMeta = righe.filter(r => /50%/.test(r.nome)).length;
+  if (stipInvAvviso) alert('⚠️ ' + stipInvAvviso);
+  showToast(errori ? `⚠️ Alcuni salvataggi non sono riusciti (${errori})` : `✅ ${nCal} righe aggiunte alla Rosa ${anno - 1}${nMeta ? ' · ' + nMeta + ' a metà (gennaio)' : ''}${esclusi.length ? ' · esclusi (Primavera/promosso): ' + esclusi.length : ''}${aliasKo ? ' · nomi non memorizzati: manca la tabella alias_capology' : ''}`);
   document.getElementById('modal-stipendi-lettore').classList.remove('open');
   await renderBilancio();
 }

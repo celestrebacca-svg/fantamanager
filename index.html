@@ -452,6 +452,7 @@ body{background:var(--nero);color:var(--testo);font-family:'DM Sans',sans-serif;
     <div class="logo" onclick="tornaHome()">Fanta<span>Manager</span></div>
     <nav class="nav">
       <button class="nav-btn active" onclick="showSection('rose',this)">🏟️ Rose</button>
+      <button class="nav-btn" onclick="showSection('trasferimenti',this)">🔁 Trasferimenti</button>
       <button class="nav-btn" onclick="showSection('tifosi',this)">👥 Tifosi</button>
       <button class="nav-btn" onclick="showSection('competizioni',this)">🏆 Coppe</button>
       <button class="nav-btn" onclick="showSection('museo',this)">🏛️ Museo</button>
@@ -471,6 +472,7 @@ body{background:var(--nero);color:var(--testo);font-family:'DM Sans',sans-serif;
   <div id="quick-menu-overlay" onclick="chiudiMenuRapido()" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,0.5);z-index:200"></div>
   <div id="quick-menu" style="display:none;position:fixed;bottom:70px;left:16px;background:var(--grigio-scuro);border:1px solid var(--grigio-chiaro);border-radius:14px;padding:8px;z-index:201;min-width:180px;box-shadow:0 8px 32px rgba(0,0,0,0.5)">
     <button onclick="chiudiMenuRapido();showSection('rose',document.querySelector('.nav-btn[onclick*=\'rose\']'))" style="display:flex;align-items:center;gap:10px;width:100%;padding:10px 14px;background:none;border:none;color:var(--testo);font-size:14px;cursor:pointer;border-radius:8px">🏟️ Rose</button>
+    <button onclick="chiudiMenuRapido();showSection('trasferimenti',document.querySelector('.nav-btn[onclick*=\'trasferimenti\']'))" style="display:flex;align-items:center;gap:10px;width:100%;padding:10px 14px;background:none;border:none;color:var(--testo);font-size:14px;cursor:pointer;border-radius:8px">🔁 Trasferimenti</button>
     <button onclick="chiudiMenuRapido();showSection('tifosi',document.querySelector('.nav-btn[onclick*=\'tifosi\']'))" style="display:flex;align-items:center;gap:10px;width:100%;padding:10px 14px;background:none;border:none;color:var(--testo);font-size:14px;cursor:pointer;border-radius:8px">👥 Tifosi</button>
     <button onclick="chiudiMenuRapido();showSection('stadio',document.querySelector('.nav-btn[onclick*=\'stadio\']'))" style="display:flex;align-items:center;gap:10px;width:100%;padding:10px 14px;background:none;border:none;color:var(--testo);font-size:14px;cursor:pointer;border-radius:8px">🏟️ Stadio</button>
     <button onclick="chiudiMenuRapido();showSection('competizioni',document.querySelector('.nav-btn[onclick*=\'competizioni\']'))" style="display:flex;align-items:center;gap:10px;width:100%;padding:10px 14px;background:none;border:none;color:var(--testo);font-size:14px;cursor:pointer;border-radius:8px">🏆 Coppe</button>
@@ -599,6 +601,13 @@ body{background:var(--nero);color:var(--testo);font-family:'DM Sans',sans-serif;
         </div>
       </div>
       <div class="museo-squadre" id="museo-grid"></div>
+    </div>
+
+    <!-- TRASFERIMENTI -->
+    <div class="section" id="section-trasferimenti">
+      <div class="page-title">TRASFERIMENTI</div>
+      <div class="page-sub">Tutti i movimenti di mercato — Stagione <span class="js-stagione">2026/27</span></div>
+      <div id="trasferimenti-contenuto"><div class="loading"><div class="loading-spinner"></div>Caricamento...</div></div>
     </div>
 
     <!-- MERCATO -->
