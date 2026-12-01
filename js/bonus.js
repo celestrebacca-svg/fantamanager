@@ -97,6 +97,7 @@ function apriNuovaTrattativa(giocatore=null){
   giocatoriSuoiSelezionati=[];
   clausoleRecompraTemp={};
   bonusList=[];
+  defReset();
 
   // Info giocatore target
   const info=document.getElementById('trattativa-giocatore-info');
@@ -255,6 +256,128 @@ function renderClausoleRecompra(gId){
     </div>`).join('');
 }
 
+// ═══════════════════════════════════════════════
+// TITOLO DEFINITIVO — modulo nuovo
+// Cifra totale = somma delle rate. Rata 1 = subito. Le altre rate sono legate a un mercato e si pagano
+// il 1 gennaio (invernale) o il 1 luglio (estivo). Recompra per anno, % futura rivendita, bonus.
+// I dati si salvano nello stesso formato di prima (rate, acconto_immediato, bonus_performance, giocatori_config).
+// ═══════════════════════════════════════════════
+let defN=0, defRate=[{i:''}], defRecOn=false, defRec=[], defRiv='', defBonus=[];
+const DEF_BONUS_TIPI=[['classifica','🏆 Tra le prime (classifica)',false],['trofeo','🏅 Trofei vinti',false],['presenze','👟 Presenze',true],['gol','⚽ Gol',true],['assist','🎯 Assist',true]];
+
+function defReset(){ defN=0; defRate=[{i:''}]; defRecOn=false; defRec=[]; defRiv=''; defBonus=[]; }
+
+// le prossime 7 sessioni di mercato (es. Inverno 2027, Estate 2027...)
+function defMercati(){
+  if(typeof _bilProssimiMercati==='function') return _bilProssimiMercati(7);
+  const out=[],y=new Date().getFullYear(),oggi=new Date();
+  for(let a=y;a<=y+4&&out.length<7;a++){ [['Inverno '+a,new Date(a,1,2,23,59)],['Estate '+a,new Date(a,8,1,23,59)]].forEach(([k,f])=>{ if(f>=oggi&&out.length<7) out.push(k); }); }
+  return out;
+}
+function defDataMercato(k){ const [t,a]=String(k).split(' '); return t==='Inverno'?a+'-01-01':a+'-07-01'; }
+function _defEsc(t){ return String(t==null?'':t).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+function _defOpt(lista,sel){ return lista.map(k=>`<option value="${_defEsc(k)}" ${k===sel?'selected':''}>${_defEsc(k)}</option>`).join(''); }
+function _defM(v){ return typeof fmtM==='function'?fmtM(v):String(v); }
+
+function defSetN(v){
+  defN=parseInt(v)||0;
+  if(defN===0) defRate=[{i:defRate[0]?defRate[0].i:''}];
+  else{ const m=defMercati(); while(defRate.length<defN) defRate.push({m:m[Math.min(defRate.length-1,m.length-1)],i:''}); defRate=defRate.slice(0,defN); }
+  defRender();
+}
+function defTot(){ return defRate.reduce((a,r)=>a+(parseM(r.i)||0),0); }
+function defAggiornaTot(){ const el=document.getElementById('def-tot'); if(el) el.textContent=_defM(defTot()); }
+
+function defRender(){
+  const box=document.getElementById('campo-definitivo-nuovo');
+  if(!box) return;
+  const merc=defMercati();
+  const estati=merc.filter(k=>k.startsWith('Estate'));
+  const stile="padding:9px;font-size:14px";
+  const card=(titolo,corpo,col)=>`<div style="background:var(--grigio-scuro);border:1px solid ${col||'var(--grigio-chiaro)'};border-radius:12px;padding:12px;margin-bottom:12px"><div style="font-family:'Bebas Neue',sans-serif;font-size:15px;letter-spacing:1px;color:var(--oro);margin-bottom:10px">${titolo}</div>${corpo}</div>`;
+  // — pagamento —
+  let pag=`<div style="display:flex;align-items:center;gap:8px;margin-bottom:10px"><span style="font-size:12px;min-width:74px">N. rate</span><select class="form-select" onchange="defSetN(this.value)" style="${stile}">${[0,1,2,3,4,5,6,7,8,9,10].map(n=>`<option value="${n}" ${n===defN?'selected':''}>${n===0?'0 (pago tutto subito)':n}</option>`).join('')}</select></div>`;
+  if(defN===0){
+    pag+=`<div style="display:flex;align-items:center;gap:8px;margin-bottom:8px"><span style="font-size:12px;min-width:74px">Cifra</span><input class="form-input" type="text" inputmode="decimal" value="${_defEsc(defRate[0].i)}" placeholder="Es. 15 (milioni)" oninput="defRate[0].i=this.value;defAggiornaTot()" style="${stile}"><span style="font-size:11px;color:var(--testo-dim)">M · subito</span></div>`;
+  }else defRate.forEach((r,k)=>{
+    pag+=k===0
+      ?`<div style="display:flex;align-items:center;gap:8px;margin-bottom:8px"><span style="font-size:12px;min-width:74px">Rata 1</span><span style="font-size:12px;color:var(--verde);min-width:58px">Subito</span><input class="form-input" type="text" inputmode="decimal" value="${_defEsc(r.i)}" placeholder="Es. 40" oninput="defRate[0].i=this.value;defAggiornaTot()" style="${stile}"><span style="font-size:11px;color:var(--testo-dim)">M</span></div>`
+      :`<div style="display:flex;align-items:center;gap:8px;margin-bottom:8px"><span style="font-size:12px;min-width:74px">Rata ${k+1}</span><select class="form-select" onchange="defRate[${k}].m=this.value" style="${stile};flex:1.5">${_defOpt(merc,r.m)}</select><input class="form-input" type="text" inputmode="decimal" value="${_defEsc(r.i)}" placeholder="Es. 10" oninput="defRate[${k}].i=this.value;defAggiornaTot()" style="${stile};flex:1"><span style="font-size:11px;color:var(--testo-dim)">M</span></div>`;
+  });
+  pag+=`<div style="display:flex;justify-content:space-between;align-items:center;padding-top:10px;border-top:1px solid var(--grigio-chiaro);margin-top:6px"><span style="font-size:13px">Cifra totale</span><span id="def-tot" style="font-family:'Space Mono',monospace;font-weight:700;font-size:16px;color:var(--oro)">${_defM(defTot())}</span></div>`;
+  if(defN>=2) pag+=`<div style="font-size:11px;color:var(--testo-dim);margin-top:6px">Le rate si pagano il 1 gennaio (mercato invernale) o il 1 luglio (mercato estivo).</div>`;
+  // — recompra —
+  let rec=`<select class="form-select" onchange="defRecOn=this.value==='si';if(defRecOn&&!defRec.length)defRec.push({m:'${estati[0]||''}',i:''});defRender()" style="${stile};margin-bottom:8px"><option value="no" ${!defRecOn?'selected':''}>No</option><option value="si" ${defRecOn?'selected':''}>Sì</option></select>`;
+  if(defRecOn){
+    defRec.forEach((r,k)=>{ rec+=`<div style="display:flex;align-items:center;gap:8px;margin-bottom:8px"><span style="font-size:12px;min-width:44px">Entro</span><select class="form-select" onchange="defRec[${k}].m=this.value" style="${stile};flex:1.5">${_defOpt(estati,r.m)}</select><input class="form-input" type="text" inputmode="decimal" value="${_defEsc(r.i)}" placeholder="Es. 75" oninput="defRec[${k}].i=this.value" style="${stile};flex:1"><span style="font-size:11px;color:var(--testo-dim)">M</span><button type="button" onclick="defRec.splice(${k},1);defRender()" style="background:rgba(255,68,68,0.15);border:none;color:var(--rosso);border-radius:6px;padding:8px 10px;cursor:pointer">✕</button></div>`; });
+    rec+=`<button type="button" class="btn-secondary" onclick="defRec.push({m:'${estati[Math.min(defRec.length,estati.length-1)]||''}',i:''});defRender()" style="font-size:12px;padding:6px 12px">+ Aggiungi anno</button><div style="font-size:11px;color:var(--testo-dim);margin-top:6px">Facoltativa: puoi mettere anche un solo anno.</div>`;
+  }
+  // — rivendita —
+  const riv=`<div style="display:flex;align-items:center;gap:8px"><span style="font-size:12px;min-width:74px">% a te</span><input class="form-input" type="number" min="1" max="50" step="1" value="${_defEsc(defRiv)}" placeholder="Vuoto = nessuna" oninput="defRiv=this.value" style="${stile}"><span style="font-size:11px;color:var(--testo-dim);white-space:nowrap">da 1% a 50%</span></div><div style="font-size:11px;color:var(--testo-dim);margin-top:6px">Vale solo per la prima rivendita (anche se il giocatore viene svincolato, tranne a 0). Poi decide chi lo compra.</div>`;
+  // — bonus —
+  let bon='';
+  defBonus.forEach((b,k)=>{
+    const t=DEF_BONUS_TIPI.find(x=>x[0]===b.t)||DEF_BONUS_TIPI[0];
+    const etichetta=b.t==='classifica'?'Entro la posizione':(b.t==='trofeo'?'Quanti trofei':'Totale da raggiungere');
+    bon+=`<div style="background:var(--grigio-medio);border-radius:10px;padding:10px;margin-bottom:8px">
+      <div style="display:flex;gap:8px;margin-bottom:8px"><select class="form-select" onchange="defBonus[${k}].t=this.value;defRender()" style="${stile}">${DEF_BONUS_TIPI.map(x=>`<option value="${x[0]}" ${x[0]===b.t?'selected':''}>${x[1]}</option>`).join('')}</select><button type="button" onclick="defBonus.splice(${k},1);defRender()" style="background:rgba(255,68,68,0.15);border:none;color:var(--rosso);border-radius:6px;padding:8px 10px;cursor:pointer">✕</button></div>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+        <div><div style="font-size:10px;color:var(--testo-dim);margin-bottom:3px">${etichetta}</div><input class="form-input" type="number" min="1" step="1" value="${_defEsc(b.s)}" oninput="defBonus[${k}].s=this.value" style="${stile}"></div>
+        ${t[2]?`<div><div style="font-size:10px;color:var(--testo-dim);margin-bottom:3px">In quanti anni</div><select class="form-select" onchange="defBonus[${k}].a=parseInt(this.value)" style="${stile}">${[1,2,3,4,5].map(n=>`<option value="${n}" ${n===(b.a||1)?'selected':''}>${n===1?'1 anno':n+' anni'}</option>`).join('')}</select></div>`:'<div></div>'}
+        <div style="grid-column:1/-1"><div style="font-size:10px;color:var(--testo-dim);margin-bottom:3px">Bonus (M FM)</div><input class="form-input" type="text" inputmode="decimal" value="${_defEsc(b.i)}" placeholder="Es. 2.5" oninput="defBonus[${k}].i=this.value" style="${stile}"></div>
+      </div></div>`;
+  });
+  bon+=`<button type="button" class="btn-secondary" onclick="if(defBonus.length>=8){showToast('Massimo 8 bonus','error');return;}defBonus.push({t:'gol',s:'',a:1,i:''});defRender()" style="font-size:12px;padding:6px 12px">+ Aggiungi bonus</button>`;
+  box.innerHTML=card('💰 PAGAMENTO',pag)+card('🔒 RECOMPRA',rec)+card('📈 FUTURA RIVENDITA',riv)+card('🎯 BONUS',bon,'rgba(0,255,135,0.2)');
+}
+
+// Completa i dati della trattativa dal modulo nuovo. Restituisce true oppure il testo dell'errore.
+function defCostruisci(dati){
+  const tot=defTot();
+  if(!(tot>0)) return 'Scrivi la cifra (o le rate)';
+  dati.importo=tot;
+  dati.direzione_importo='pago';
+  if(defN>=2){
+    const future=[];
+    for(let k=1;k<defRate.length;k++){
+      const imp=parseM(defRate[k].i)||0;
+      if(!(imp>0)) return `La rata ${k+1} non ha l'importo`;
+      future.push({importo:imp,data:defDataMercato(defRate[k].m),pagata:false});
+    }
+    dati.acconto_immediato=parseM(defRate[0].i)||0;
+    dati.rate=future;
+  }
+  // futura rivendita
+  const riv=parseFloat(defRiv);
+  if(defRiv!==''){ if(!(riv>=1&&riv<=50)) return 'La % di rivendita va da 1 a 50'; dati.percentuale_rivendita=riv; }
+  // recompra: stesso formato dello scambio (giocatori_config)
+  if(defRecOn){
+    const cl=[];
+    for(const r of defRec){
+      const imp=parseM(r.i)||0;
+      if(!r.m||!(imp>0)) return 'Completa le righe della recompra (anno e cifra)';
+      cl.push({anno:parseInt(String(r.m).split(' ')[1]),importo:imp});
+    }
+    if(cl.length) dati.giocatori_config=[{giocatore_id:dati.giocatore_id,tipo:'definitivo',valore:0,clausole_recompra:cl.sort((a,b)=>a.anno-b.anno)}];
+  }
+  // bonus
+  const bon=[];
+  for(const b of defBonus){
+    const imp=parseM(b.i)||0, sogl=parseInt(b.s)||0;
+    if(!(imp>0)||!(sogl>0)) return 'Completa i bonus (numero e importo)';
+    const el={tipo:b.t,soglia:sogl,importo:imp};
+    if((DEF_BONUS_TIPI.find(x=>x[0]===b.t)||[])[2]) el.anni=b.a||1;
+    bon.push(el);
+  }
+  if(bon.length){
+    dati.bonus_performance=bon;
+    const nome={classifica:'Classifica',trofeo:'Trofei',presenze:'Presenze',gol:'Gol',assist:'Assist'};
+    const nota=bon.map(b=>`${nome[b.tipo]}${b.tipo==='classifica'?' entro il ':' ≥ '}${b.soglia}${b.anni>1?' in '+b.anni+' anni':''} → +${_defM(b.importo)}`).join(' | ');
+    dati.note=(dati.note?dati.note+' | ':'')+'🎯 Bonus: '+nota;
+  }
+  return true;
+}
+
 function aggiornaCampiTrattativa(){
   const tipo=document.getElementById('trat-tipo').value;
   const isPresto=tipo.includes('Prestito');
@@ -264,7 +387,11 @@ function aggiornaCampiTrattativa(){
   const isScambio=tipo.includes('Scambio');
   const isRecompra=tipo.includes('Clausola');
 
-  document.getElementById('campo-importo').style.display=(!isScambio&&!isPresto)?'block':'none';
+  const nuovoDef=tipo==='Titolo Definitivo';
+  document.querySelectorAll('.blk-old-def').forEach(el=>{el.style.display=nuovoDef?'none':'';});
+  const elDef=document.getElementById('campo-definitivo-nuovo');
+  if(elDef){ elDef.style.display=nuovoDef?'block':'none'; if(nuovoDef) defRender(); }
+  document.getElementById('campo-importo').style.display=(!isScambio&&!isPresto&&!nuovoDef)?'block':'none';
   const elImpPrestito=document.getElementById('campo-importo-prestito'); if(elImpPrestito) elImpPrestito.style.display=isPresto?'block':'none';
   document.getElementById('campo-scambio').style.display=isScambio?'block':'none';
   document.getElementById('campo-prestito-trat').style.display=isPresto?'block':'none';
@@ -306,8 +433,9 @@ async function inviaTrattativa(){
   const sqRicevente=squadreDB.find(s=>s.id===trattativaGiocatoreTarget.squadra_id);
   if(!sqRicevente){showToast('❌ Squadra non trovata','error');return;}
 
-  const usaRate=document.getElementById('trat-usa-rate').checked;
-  const usaBonus=document.getElementById('trat-usa-bonus').checked;
+  const defNuovo=tipo==='Titolo Definitivo';
+  const usaRate=!defNuovo&&document.getElementById('trat-usa-rate').checked;
+  const usaBonus=!defNuovo&&document.getElementById('trat-usa-bonus').checked;
   const hasCondizioni=tipo.includes('diventa Obbligo');
 
   // Bonus performance
@@ -345,14 +473,14 @@ async function inviaTrattativa(){
     giocatori_ids:[trattativaGiocatoreTarget.id],
     stato:'in_attesa',
     note:document.getElementById('trat-note').value||null,
-    percentuale_rivendita:parseFloat(document.getElementById('trat-rivendita').value)||null,
+    percentuale_rivendita:defNuovo?null:(parseFloat(document.getElementById('trat-rivendita').value)||null),
     giocatori_cambio_ids:giocatoriScambio,
     condizioni_obbligo:condizioniObbligo,
     rate:usaRate?rateList.filter(r=>r.importo&&r.data).map(r=>({importo:parseM(r.importo),data:r.data,pagata:false})):[],
     bonus_performance:bonusValidi.length>0?bonusValidi:null,
   };
 
-  if(!tipo.includes('Scambio')&&!tipo.includes('Prestito')){
+  if(!tipo.includes('Scambio')&&!tipo.includes('Prestito')&&!defNuovo){
     dati.importo=parseM(document.getElementById('trat-importo').value)||0;
     const dir=document.getElementById('trat-direzione-importo')?.value||'pago';
     dati.direzione_importo=dir;
@@ -363,6 +491,7 @@ async function inviaTrattativa(){
       dati.squadra_ricevente_id=tmp;
     }
   }
+  if(defNuovo){ const esito=defCostruisci(dati); if(esito!==true){showToast('❌ '+esito,'error');return;} }
   if(tipo.includes('Clausola Recompra')){
     dati.importo_recompra=parseM(document.getElementById('trat-importo-recompra').value)||null;
     dati.scadenza_recompra=document.getElementById('trat-scadenza-recompra').value||null;

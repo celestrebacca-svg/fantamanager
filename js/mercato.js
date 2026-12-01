@@ -446,8 +446,8 @@ function _trfCard(t){
   }
   // — bonus performance —
   if(Array.isArray(t.bonus_performance)&&t.bonus_performance.length){
-    const nomiB={gol:'Gol',assist:'Assist',presenze:'Presenze',media_voto:'Media voto',classifica:'Classifica'};
-    det+=sez('Bonus performance')+t.bonus_performance.map(b=>riga(`${nomiB[b.tipo]||_trfEsc(b.tipo)} ${b.tipo==='classifica'?'entro il':'≥'} ${_trfEsc(b.soglia)}`,mono('+'+_trfM(typeof parseM==='function'?parseM(b.importo):b.importo)))).join('');
+    const nomiB={gol:'Gol',assist:'Assist',presenze:'Presenze',media_voto:'Media voto',classifica:'Classifica',trofeo:'Trofei'};
+    det+=sez('Bonus performance')+t.bonus_performance.map(b=>riga(`${nomiB[b.tipo]||_trfEsc(b.tipo)} ${b.tipo==='classifica'?'entro il':'≥'} ${_trfEsc(b.soglia)}${b.anni>1?' in '+b.anni+' anni':''}`,mono('+'+_trfM(typeof parseM==='function'?parseM(b.importo):b.importo)))).join('');
   }
   // — clausole —
   const cla=[];

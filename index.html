@@ -787,7 +787,6 @@ body{background:var(--nero);color:var(--testo);font-family:'DM Sans',sans-serif;
         <label class="form-label">Tipo Trattativa</label>
         <select class="form-select" id="trat-tipo" onchange="aggiornaCampiTrattativa()">
           <option value="Titolo Definitivo">💰 Titolo Definitivo</option>
-          <option value="Titolo Definitivo con Clausola Recompra">🔒 Titolo Definitivo + Clausola Recompra</option>
           <option value="Scambio">🔄 Scambio (1 o più giocatori)</option>
           <option value="Prestito Secco">🤝 Prestito Secco</option>
           <option value="Prestito con Diritto di Riscatto">🔓 Prestito con Diritto di Riscatto</option>
@@ -795,6 +794,9 @@ body{background:var(--nero);color:var(--testo);font-family:'DM Sans',sans-serif;
           <option value="Prestito con Obbligo di Riscatto">🔒 Prestito con Obbligo di Riscatto</option>
         </select>
       </div>
+
+      <!-- TITOLO DEFINITIVO (nuovo modulo, costruito da bonus.js) -->
+      <div id="campo-definitivo-nuovo" style="display:none"></div>
 
       <!-- CASH -->
       <div id="campo-importo">
@@ -849,7 +851,7 @@ body{background:var(--nero);color:var(--testo);font-family:'DM Sans',sans-serif;
       </div>
 
       <!-- CONTRO-RISCATTO (sempre visibile) -->
-      <div style="background:var(--grigio-scuro);border:1px solid rgba(255,165,0,0.2);border-radius:10px;padding:12px;margin-bottom:10px">
+      <div class="blk-old-def" style="background:var(--grigio-scuro);border:1px solid rgba(255,165,0,0.2);border-radius:10px;padding:12px;margin-bottom:10px">
         <div style="display:flex;align-items:center;gap:8px;margin-bottom:8px">
           <input type="checkbox" id="trat-usa-contriscatto" onchange="toggleControRiscatto()" style="width:16px;height:16px;cursor:pointer">
           <label for="trat-usa-contriscatto" style="font-family:'Bebas Neue',sans-serif;font-size:13px;color:orange;letter-spacing:1px;cursor:pointer">🔄 CLAUSOLA CONTRO-RISCATTO</label>
@@ -899,13 +901,13 @@ body{background:var(--nero);color:var(--testo);font-family:'DM Sans',sans-serif;
       </div>
 
       <!-- % RIVENDITA -->
-      <div class="form-group">
+      <div class="form-group blk-old-def">
         <label class="form-label">% Futura Rivendita (opzionale)</label>
         <input class="form-input" type="number" id="trat-rivendita" placeholder="Es. 10" min="0" max="50" step="0.5">
       </div>
 
       <!-- RATEIZZAZIONE (sempre disponibile) -->
-      <div style="background:var(--grigio-scuro);border-radius:10px;padding:14px;margin-bottom:14px">
+      <div class="blk-old-def" style="background:var(--grigio-scuro);border-radius:10px;padding:14px;margin-bottom:14px">
         <div style="display:flex;align-items:center;gap:10px;margin-bottom:10px">
           <input type="checkbox" id="trat-usa-rate" onchange="toggleRate()" style="width:16px;height:16px;cursor:pointer">
           <label for="trat-usa-rate" style="font-family:'Bebas Neue',sans-serif;font-size:15px;color:var(--oro);cursor:pointer;letter-spacing:1px">📅 RATEIZZA IL PAGAMENTO</label>
@@ -926,7 +928,7 @@ body{background:var(--nero);color:var(--testo);font-family:'DM Sans',sans-serif;
       </div>
 
       <!-- BONUS LEGATI A PERFORMANCE -->
-      <div style="background:rgba(0,255,135,0.04);border:1px solid rgba(0,255,135,0.15);border-radius:10px;padding:14px;margin-bottom:14px">
+      <div class="blk-old-def" style="background:rgba(0,255,135,0.04);border:1px solid rgba(0,255,135,0.15);border-radius:10px;padding:14px;margin-bottom:14px">
         <div style="display:flex;align-items:center;gap:10px;margin-bottom:10px">
           <input type="checkbox" id="trat-usa-bonus" onchange="toggleBonus()" style="width:16px;height:16px;cursor:pointer">
           <label for="trat-usa-bonus" style="font-family:'Bebas Neue',sans-serif;font-size:15px;color:var(--verde);cursor:pointer;letter-spacing:1px">🎯 AGGIUNGI BONUS PERFORMANCE</label>
