@@ -222,6 +222,9 @@ async function eseguiTrasferimento(t){
     }
   }
 
+
+  // ── FUTURA RIVENDITA: paga chi aveva il diritto e registra il nuovo ──
+  await _rivApplica(t);
   return true;
 }
 
@@ -285,6 +288,7 @@ async function annullaTrattativa(id){
       await sb.from('rate_mercato').delete().eq('trattativa_id',String(t.id)).eq('pagata',false);
       if(typeof rateMercato!=='undefined') rateMercato=rateMercato.filter(x=>!(String(x.trattativa_id)===String(t.id)&&!x.pagata));
     }catch(e){console.warn('Rate non rimosse:',e);}
+    await _rivAnnulla(t);
 
     await sb.from('trattative').update({stato:'in_attesa'}).eq('id',id);
     const idx=trattativeDB.findIndex(x=>String(x.id)===String(id));
@@ -470,4 +474,122 @@ function _trfCard(t){
       </summary>
       <div style="padding:0 12px 12px">${det}</div>
     </details>`;
+}
+
+
+// ══════════════════════════════════════════════
+// FUTURA RIVENDITA
+// Una trattativa (titolo definitivo) può riservare al venditore una % sulla PRIMA rivendita del giocatore.
+// La % scatta quando il giocatore passa a un'altra squadra (si paga sul prezzo, rate comprese: ogni rata ha la sua
+// quota alla stessa data) e anche se viene svincolato (si paga sulla cifra dello svincolo, tranne se è 0).
+// Dopo la prima volta il diritto è chiuso: il nuovo proprietario decide se metterne uno nuovo.
+// Tabella: diritti_rivendita.
+// ══════════════════════════════════════════════
+async function _rivMuovi(daId, aId, importo, descr){
+  const da=squadreDB.find(x=>String(x.id)===String(daId)), a=squadreDB.find(x=>String(x.id)===String(aId));
+  importo=Math.round(importo);
+  if(!da||!a||!(importo>0)) return false;
+  const pDa=da.budget||0, pA=a.budget||0;
+  const r1=await sb.from('squadre').update({budget:pDa-importo}).eq('id',da.id);
+  if(r1.error) throw r1.error;
+  da.budget=pDa-importo;
+  const r2=await sb.from('squadre').update({budget:pA+importo}).eq('id',a.id);
+  if(r2.error) throw r2.error;
+  a.budget=pA+importo;
+  if(typeof registraMovimento==='function'){
+    await registraMovimento(da.id,descr+' (a '+a.nome+')',-importo,pDa);
+    await registraMovimento(a.id,descr+' (da '+da.nome+')',importo,pA);
+  }
+  return true;
+}
+
+async function _rivDiritto(gid){
+  const { data, error }=await sb.from('diritti_rivendita').select('*').eq('giocatore_id',String(gid)).eq('attivo',true).limit(1);
+  return (!error&&data&&data.length)?data[0]:null;
+}
+
+// Paga (se c'è da pagare) e chiude il diritto attivo di un giocatore.
+async function _rivConsuma(t, x){
+  const d=await _rivDiritto(x.gid);
+  if(!d) return null;
+  const pct=parseFloat(d.percentuale)||0;
+  const g=giocatoriDB.find(z=>String(z.id)===String(x.gid));
+  const nome=g?g.nome:'Giocatore';
+  let pagato=0;
+  if(String(d.beneficiario_id)!==String(x.venditore)&&pct>0){
+    const quota=Math.round((x.prezzo||0)*pct/100);
+    if(quota>0&&await _rivMuovi(x.venditore,d.beneficiario_id,quota,`Quota rivendita ${pct}% · ${nome}`)) pagato=quota;
+    const righe=(x.rate||[]).map((r,i)=>({
+      descrizione:`Quota rivendita ${pct}% · ${nome} (rata ${i+1})`,
+      squadra_debitrice_id:x.venditore, squadra_creditrice_id:d.beneficiario_id,
+      importo:Math.round(parseFloat(r.importo)*pct/100), data_scadenza:r.data, pagata:false,
+      stagione:STAGIONE_CORRENTE, trattativa_id:String(t.id)
+    })).filter(r=>r.importo>0);
+    if(righe.length){
+      let res=await sb.from('rate_mercato').insert(righe).select();
+      if(res.error) res=await sb.from('rate_mercato').insert(righe.map(({trattativa_id,...r})=>r)).select();
+      if(!res.error&&typeof rateMercato!=='undefined') (res.data||[]).forEach(r=>rateMercato.push(r));
+    }
+  }
+  await sb.from('diritti_rivendita').update({attivo:false,usato_il:new Date().toISOString(),usato_in_trattativa_id:String(t.id),importo_pagato:pagato,pagata_da:String(x.venditore)}).eq('id',d.id);
+  return { pagato, beneficiario:d.beneficiario_id, percentuale:pct };
+}
+
+// Chiamata a fine trasferimento: chiude il diritto vecchio (pagandolo) e apre quello nuovo, se la trattativa lo prevede.
+async function _rivApplica(t){
+  try{
+    const tipo=t.tipo||'';
+    if(tipo.includes('Prestito')) return;                       // un prestito non è una rivendita
+    const lista=[];
+    if(tipo.includes('Scambio')){
+      const cfg=Array.isArray(t.giocatori_config)?t.giocatori_config:[];
+      const valore=gid=>{ const c=cfg.find(z=>String(z.giocatore_id)===String(gid)); return (c&&c.tipo!=='prestito'&&parseFloat(c.valore))||0; };
+      const suoi=(t.giocatori_ids_richiesti&&t.giocatori_ids_richiesti.length)?t.giocatori_ids_richiesti:(t.giocatore_id?[t.giocatore_id]:[]);
+      suoi.forEach(g=>lista.push({gid:g,venditore:t.squadra_cedente_id,prezzo:valore(g),rate:[]}));
+      (t.giocatori_cambio_ids||[]).forEach(g=>lista.push({gid:g,venditore:t.squadra_acquirente_id,prezzo:valore(g),rate:[]}));
+    }else if(t.giocatore_id){
+      const rate=(Array.isArray(t.rate)?t.rate:[]).filter(r=>r&&parseFloat(r.importo)>0&&r.data);
+      lista.push({gid:t.giocatore_id,venditore:t.squadra_cedente_id,prezzo:_importoImmediatoTrattativa(t),rate});
+    }
+    for(const x of lista){
+      const r=await _rivConsuma(t,x);
+      if(r&&r.pagato>0) showToast(`💸 Quota rivendita ${r.percentuale}% pagata: ${_trfM(r.pagato)}`);
+    }
+    const pct=parseFloat(t.percentuale_rivendita)||0;
+    if(!tipo.includes('Scambio')&&t.giocatore_id&&pct>=1&&pct<=50){
+      const { error }=await sb.from('diritti_rivendita').insert({giocatore_id:String(t.giocatore_id),beneficiario_id:String(t.squadra_cedente_id),percentuale:pct,trattativa_id:String(t.id),attivo:true});
+      if(error) throw error;
+    }
+  }catch(e){
+    console.error('Futura rivendita:',e);
+    showToast('⚠️ Trasferimento eseguito, ma la % di futura rivendita non è stata gestita: controllala a mano','error');
+  }
+}
+
+// Da chiamare quando un giocatore viene svincolato: paga la % sulla cifra dello svincolo (se è > 0) e chiude il diritto.
+async function applicaRivendutaSvincolo(giocatoreId, squadraSvincolanteId, importoSvincolo){
+  const d=await _rivDiritto(giocatoreId);
+  if(!d) return null;
+  const pct=parseFloat(d.percentuale)||0;
+  const imp=Math.max(0,parseFloat(importoSvincolo)||0);
+  const g=giocatoriDB.find(z=>String(z.id)===String(giocatoreId));
+  let pagato=0;
+  if(String(d.beneficiario_id)!==String(squadraSvincolanteId)&&pct>0&&imp>0){
+    const quota=Math.round(imp*pct/100);
+    if(await _rivMuovi(squadraSvincolanteId,d.beneficiario_id,quota,`Quota rivendita ${pct}% (svincolo) · ${g?g.nome:'Giocatore'}`)) pagato=quota;
+  }
+  await sb.from('diritti_rivendita').update({attivo:false,usato_il:new Date().toISOString(),usato_in_trattativa_id:null,importo_pagato:pagato,pagata_da:String(squadraSvincolanteId)}).eq('id',d.id);
+  return { pagato, beneficiario:d.beneficiario_id, percentuale:pct };
+}
+
+// Annullando una trattativa: si restituisce la quota pagata, si riapre il diritto che aveva chiuso e si toglie quello che aveva creato.
+async function _rivAnnulla(t){
+  try{
+    const { data }=await sb.from('diritti_rivendita').select('*').eq('usato_in_trattativa_id',String(t.id));
+    for(const d of (data||[])){
+      if(d.importo_pagato>0&&d.pagata_da) await _rivMuovi(d.beneficiario_id,d.pagata_da,d.importo_pagato,'Annullata quota rivendita');
+      await sb.from('diritti_rivendita').update({attivo:true,usato_il:null,usato_in_trattativa_id:null,importo_pagato:null,pagata_da:null}).eq('id',d.id);
+    }
+    await sb.from('diritti_rivendita').delete().eq('trattativa_id',String(t.id)).eq('attivo',true);
+  }catch(e){ console.error('Annulla rivendita:',e); showToast('⚠️ Controlla a mano la % di rivendita di questa trattativa','error'); }
 }

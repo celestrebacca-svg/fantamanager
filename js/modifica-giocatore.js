@@ -213,6 +213,18 @@ async function adminSvincolaGiocatore(){
       }catch(e){console.warn('Log movimenti svincolo:',e.message);}
     }
 
+    // 2b. Futura rivendita: se qualcuno ha una % su questo giocatore, la paga la squadra che lo svincola
+    //     (sulla cifra dello svincolo; se è 0 non si paga niente e il diritto si chiude)
+    try{
+      if(typeof applicaRivendutaSvincolo==='function'){
+        const riv=await applicaRivendutaSvincolo(g.id,sq.id,cifra||0);
+        if(riv&&riv.pagato>0){
+          const ben=squadreDB.find(x=>String(x.id)===String(riv.beneficiario));
+          showToast(`💸 Quota rivendita ${riv.percentuale}%: ${fmtBudget(riv.pagato)} a ${ben?ben.nome:'?'}`);
+        }
+      }
+    }catch(e){console.warn('Futura rivendita svincolo:',e.message);showToast('⚠️ Svincolo fatto, ma la % di futura rivendita non è stata gestita: controllala a mano','error');}
+
     // 3. Aggiorna DB locale
     const idx=giocatoriDB.findIndex(x=>x.id===g.id);
     if(idx>=0){
