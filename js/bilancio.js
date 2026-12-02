@@ -468,7 +468,7 @@ async function stipRimuovi(id) {
   await renderBilancio();
 }
 
-function apriStipendioManuale() {
+function apriStipendioManuale(gidPreselezionato) {
   if (!adminLoggato) return;
   const m = _bilModal('modal-stipendio-manuale', '➕ AGGIUNGI STIPENDIO', 'stipendio-manuale-body');
   stipManGid = null;
@@ -486,6 +486,7 @@ function apriStipendioManuale() {
     <input id="sm-importo" type="text" placeholder="Stipendio, es. 2,5 (milioni) o 450K" style="${stile}">
     <button onclick="stipAggiungiManuale()" style="width:100%;background:var(--oro);color:var(--nero);font-family:'Bebas Neue',sans-serif;font-size:18px;letter-spacing:1px;padding:12px;border-radius:10px;border:none;cursor:pointer">AGGIUNGI</button>`;
   m.classList.add('open');
+  if (gidPreselezionato) stipManScegli(gidPreselezionato);
 }
 function stipManTipo() {
   const all = document.getElementById('sm-tipo').value === 'allenatore';
@@ -546,6 +547,49 @@ async function stipAggiungiManuale() {
   await renderBilancio();
 }
 
+// ===== CHI MANCA: giocatori in rosa senza stipendio nella finestra dell'anno =====
+// Contano i giocatori di una squadra che non sono Primavera né promossi e non hanno una riga per quella squadra.
+function _stipMancanti(anno) {
+  const righe = new Set(stipendiAnno.filter(r => r.anno === anno && r.tipo !== 'allenatore' && r.giocatore_id).map(r => String(r.squadra_id) + '|' + String(r.giocatore_id)));
+  const out = {};
+  giocatoriDB.forEach(g => {
+    if (!g.squadra_id || g.lista === 'primavera' || g.promosso) return;
+    if (righe.has(String(g.squadra_id) + '|' + String(g.id))) return;
+    (out[String(g.squadra_id)] = out[String(g.squadra_id)] || []).push(g);
+  });
+  Object.keys(out).forEach(k => out[k].sort((a, b) => String(a.nome).localeCompare(String(b.nome))));
+  return out;
+}
+function _stipSenzaAllenatore(anno, sqId) {
+  return !stipendiAnno.some(r => r.anno === anno && r.tipo === 'allenatore' && String(r.squadra_id) === String(sqId));
+}
+
+function apriChiManca() {
+  if (!adminLoggato) return;
+  const m = _bilModal('modal-chi-manca', '🔍 CHI MANCA', 'chi-manca-body');
+  const anno = bilAnnoSel;
+  const manc = _stipMancanti(anno);
+  const totG = Object.keys(manc).reduce((t, k) => t + manc[k].length, 0);
+  const sqOrd = squadreDB.slice().sort((a, b) => String(a.nome).localeCompare(String(b.nome)));
+  const totA = sqOrd.filter(sq => _stipSenzaAllenatore(anno, sq.id)).length;
+  const blocchi = sqOrd.map(sq => {
+    const lista = manc[String(sq.id)] || [];
+    const senzaAll = _stipSenzaAllenatore(anno, sq.id);
+    const nProb = lista.length + (senzaAll ? 1 : 0);
+    const col = nProb ? 'var(--oro)' : 'var(--verde)';
+    return `<details ${nProb ? 'open' : ''} style="background:var(--grigio-scuro);border:1px solid var(--grigio-chiaro);border-radius:10px;margin-bottom:8px">
+      <summary style="cursor:pointer;padding:10px 12px;display:flex;justify-content:space-between;gap:8px"><span style="font-weight:600;font-size:14px">${_bilEsc(sq.nome)}</span><span style="font-size:12px;color:${col}">${nProb ? nProb + ' da sistemare' : '✅ completa'}</span></summary>
+      <div style="padding:0 12px 8px">
+        ${senzaAll ? `<div style="padding:7px 0;border-top:1px solid var(--grigio-chiaro);font-size:13px;color:var(--oro)">⚽ Allenatore senza stipendio${sq.allenatore ? ' (' + _bilEsc(sq.allenatore) + ')' : ''}</div>` : ''}
+        ${lista.map(g => `<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:7px 0;border-top:1px solid var(--grigio-chiaro);font-size:13px"><span>${_bilEsc(g.nome)} <span style="color:var(--testo-dim);font-size:11px">${_bilEsc(g.lista || '')}</span></span><button onclick="document.getElementById('modal-chi-manca').classList.remove('open');bilSqSel='${sq.id}';apriStipendioManuale('${g.id}')" style="background:rgba(0,255,135,0.1);color:var(--verde);border:1px solid rgba(0,255,135,0.3);border-radius:6px;padding:5px 10px;cursor:pointer;font-size:12px">➕ stipendio</button></span></div>`).join('')}
+      </div></details>`;
+  }).join('');
+  document.getElementById('chi-manca-body').innerHTML = `
+    <div style="font-size:13px;color:var(--testo-dim);margin-bottom:10px;line-height:1.5">Rosa ${anno - 1} · mancano <b style="color:var(--oro)">${totG}</b> giocatori${totA ? ' e <b style="color:var(--oro)">' + totA + '</b> allenatori' : ''}. Primavera e promossi non contano.</div>
+    ${blocchi}`;
+  m.classList.add('open');
+}
+
 function _bilStipendiHtml(sq) {
   const chiusura = _bilAnnoChiusura();
   const anni = Array.from(new Set(stipendiAnno.map(r => r.anno).concat([0, 1, 2, 3, 4].map(n => chiusura + n)))).sort((a, b) => a - b);
@@ -575,6 +619,7 @@ function _bilStipendiHtml(sq) {
       </select>
       ${adminLoggato ? `<div style="display:flex;gap:8px;margin:8px 0">
         <button onclick="apriLettoreStipendi()" style="flex:1;background:rgba(255,215,0,0.1);color:var(--oro);border:1px solid rgba(255,215,0,0.3);font-family:'Bebas Neue',sans-serif;font-size:14px;letter-spacing:1px;padding:8px;border-radius:8px;cursor:pointer">📸 CARICA STIPENDI</button>
+        <button onclick="apriChiManca()" style="flex:1;background:rgba(255,215,0,0.1);color:var(--oro);border:1px solid rgba(255,215,0,0.3);font-family:'Bebas Neue',sans-serif;font-size:14px;letter-spacing:1px;padding:8px;border-radius:8px;cursor:pointer">🔍 CHI MANCA</button>
         <button onclick="svuotaStipendiAnno(bilAnnoSel)" style="flex:1;background:var(--grigio-scuro);color:var(--testo);border:1px solid var(--grigio-chiaro);font-family:'Bebas Neue',sans-serif;font-size:14px;letter-spacing:1px;padding:8px;border-radius:8px;cursor:pointer">🗑 SVUOTA ROSA ${bilAnnoSel - 1}</button>
       </div>
       <button onclick="apriStipendioManuale()" style="width:100%;margin:0 0 8px;background:var(--grigio-scuro);color:var(--testo);border:1px solid var(--grigio-chiaro);font-family:'Bebas Neue',sans-serif;font-size:14px;letter-spacing:1px;padding:8px;border-radius:8px;cursor:pointer">➕ AGGIUNGI STIPENDIO A MANO</button>` : ''}
@@ -588,6 +633,14 @@ function _bilStipendiHtml(sq) {
           <span style="font-family:'Bebas Neue',sans-serif;font-size:16px;letter-spacing:1px">TOTALE</span>
           <span style="font-family:'Space Mono',monospace;font-size:16px;font-weight:700;color:var(--rosso)">-${_bilM(tot)}</span>
         </div>` : '<div style="font-size:12px;color:var(--testo-dim);padding:12px 0">Nessuno stipendio caricato per questo anno.</div>'}
+      ${adminLoggato ? (() => {
+        const manc = _stipMancanti(bilAnnoSel)[String(sq.id)] || [];
+        if (!manc.length) return '';
+        return `<details open style="margin-top:12px;background:rgba(255,215,0,0.06);border:1px solid rgba(255,215,0,0.3);border-radius:10px;padding:0 10px">
+          <summary style="cursor:pointer;padding:10px 0;font-size:13px;color:var(--oro)">⚠️ Senza stipendio (${manc.length})</summary>
+          ${manc.map(g => `<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:7px 0;border-top:1px solid var(--grigio-chiaro);font-size:13px"><span>${_bilEsc(g.nome)}</span><button onclick="apriStipendioManuale('${g.id}')" style="background:rgba(0,255,135,0.1);color:var(--verde);border:1px solid rgba(0,255,135,0.3);border-radius:6px;padding:5px 10px;cursor:pointer;font-size:12px">➕ stipendio</button></div>`).join('')}
+        </details>`;
+      })() : ''}
     </div>`;
 }
 
