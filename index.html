@@ -788,15 +788,15 @@ body{background:var(--nero);color:var(--testo);font-family:'DM Sans',sans-serif;
         <select class="form-select" id="trat-tipo" onchange="aggiornaCampiTrattativa()">
           <option value="Titolo Definitivo">💰 Titolo Definitivo</option>
           <option value="Scambio">🔄 Scambio (1 o più giocatori)</option>
-          <option value="Prestito Secco">🤝 Prestito Secco</option>
-          <option value="Prestito con Diritto di Riscatto">🔓 Prestito con Diritto di Riscatto</option>
-          <option value="Prestito con Diritto che diventa Obbligo">⚡ Prestito: Diritto → Obbligo con Condizioni</option>
-          <option value="Prestito con Obbligo di Riscatto">🔒 Prestito con Obbligo di Riscatto</option>
+          <option value="Prestito">🤝 Prestito (secco, diritto o obbligo)</option>
         </select>
       </div>
 
       <!-- TITOLO DEFINITIVO (nuovo modulo, costruito da bonus.js) -->
       <div id="campo-definitivo-nuovo" style="display:none"></div>
+
+      <!-- PRESTITO (nuovo modulo, costruito da bonus.js) -->
+      <div id="campo-prestito-nuovo" style="display:none"></div>
 
       <!-- CASH -->
       <div id="campo-importo">

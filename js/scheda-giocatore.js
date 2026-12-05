@@ -205,8 +205,15 @@ async function esercitaRiscatto(gId){
     }catch(e){console.warn('Log riscatto:',e.message);}
 
     // 4. Marca trattativa come completata
-    const trat=trattativeDB.find(t=>String(t.giocatore_id)===String(g.id)&&t.stato==='approvata');
+    const tp=(typeof _trattativaPrestito==='function')?_trattativaPrestito(g):null;
+    const trat=tp?tp.t:trattativeDB.find(t=>String(t.giocatore_id)===String(g.id)&&t.stato==='approvata');
     if(trat) await sb.from('trattative').update({stato:'completata'}).eq('id',trat.id);
+
+    // 4b. Futura rivendita: il riscatto è una vendita. Si paga l'eventuale diritto di prima (sul prezzo del riscatto)
+    //     e, se il prestito lo prevedeva, si registra la % di rivendita per chi ha prestato il giocatore.
+    try{
+      if(tp&&typeof _rivDopoRiscatto==='function') await _rivDopoRiscatto(tp,g,sqPropr.id,g.riscatto);
+    }catch(e){console.warn('Futura rivendita riscatto:',e.message);showToast('⚠️ Riscatto fatto, ma la % di futura rivendita non è stata gestita: controllala a mano','error');}
 
     // 5. Aggiorna DB locale
     const gIdx=giocatoriDB.findIndex(x=>String(x.id)===String(g.id));

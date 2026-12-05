@@ -155,7 +155,7 @@ async function eseguiTrasferimento(t){
       const cfg=getConfigGiocatore(gId);
       const recompra=campiRecompra(cfg,sqAcquirente); // la cedente originale (che ora diventa "acquirente" nello scambio) detiene il diritto
       const upd=isPrestitoG
-        ?{squadra_id:sqCedente,contratto:tipoG,badge:'P',squadra_propr:sqAcquirente,squadra_originale_id:sqAcquirente,scadenza:null,riscatto:null,...recompra}
+        ?{squadra_id:sqCedente,contratto:tipoG,badge:'P',squadra_propr:sqAcquirente,squadra_originale_id:sqAcquirente,scadenza:cfg?.scadenza_prestito||null,riscatto:cfg?.importo_riscatto||null,scadenza_riscatto:cfg?.scadenza_riscatto||null,...recompra}
         :{squadra_id:sqCedente,contratto:'Titolo Definitivo',badge:null,squadra_propr:null,scadenza:null,riscatto:null,squadra_originale_id:null,...recompra};
       await sb.from('giocatori').update(upd).eq('id',gId);
       const i=giocatoriDB.findIndex(g=>g.id==gId);
@@ -168,7 +168,7 @@ async function eseguiTrasferimento(t){
       const cfg=getConfigGiocatore(gId);
       const recompra=campiRecompra(cfg,sqCedente);
       const upd=isPrestitoG
-        ?{squadra_id:sqAcquirente,contratto:tipoG,badge:'P',squadra_propr:sqCedente,squadra_originale_id:sqCedente,scadenza:null,riscatto:null,...recompra}
+        ?{squadra_id:sqAcquirente,contratto:tipoG,badge:'P',squadra_propr:sqCedente,squadra_originale_id:sqCedente,scadenza:cfg?.scadenza_prestito||null,riscatto:cfg?.importo_riscatto||null,scadenza_riscatto:cfg?.scadenza_riscatto||null,...recompra}
         :{squadra_id:sqAcquirente,contratto:'Titolo Definitivo',badge:null,squadra_propr:null,scadenza:null,riscatto:null,squadra_originale_id:null,...recompra};
       await sb.from('giocatori').update(upd).eq('id',gId);
       const i=giocatoriDB.findIndex(g=>g.id==gId);
@@ -441,9 +441,15 @@ function _trfCard(t){
   }
   if(pag.length) det+=sez('Pagamento')+pag.join('');
   // — giocatori di uno scambio, uno per uno —
-  if(Array.isArray(t.giocatori_config)&&t.giocatori_config.length){
+  if(Array.isArray(t.giocatori_config)&&t.giocatori_config.length&&(g.scambio||(t.giocatori_config[0].clausole_recompra||[]).length)){
     const gc=t.giocatori_config.map(cfg=>{
-      const cl=(cfg.clausole_recompra||[]).map(x=>`recompra ${x.anno}: ${_trfM(x.importo)}`).join(' · ');
+      const parti=[];
+      (cfg.clausole_recompra||[]).forEach(x=>parti.push(`recompra ${x.anno}: ${_trfM(x.importo)}`));
+      if(cfg.scadenza_prestito) parti.push('prestito fino al '+_trfDataIt(cfg.scadenza_prestito));
+      if(cfg.importo_riscatto) parti.push('riscatto '+_trfM(cfg.importo_riscatto)+(cfg.scadenza_riscatto?' entro il '+_trfDataIt(cfg.scadenza_riscatto):''));
+      if(cfg.stipendio_pct_ospite!=null&&cfg.stipendio_pct_ospite<100) parti.push('stipendio '+cfg.stipendio_pct_ospite+'% a chi lo riceve');
+      if(cfg.percentuale_rivendita) parti.push('rivendita '+cfg.percentuale_rivendita+'%');
+      const cl=parti.join(' · ');
       return riga(_trfEsc(_trfNomeG(cfg.giocatore_id)),`${_trfEsc(cfg.tipo||'definitivo')}${cfg.valore?' · '+_trfM(cfg.valore):''}${cl?'<br><span style="color:var(--testo-dim);font-size:11px">'+_trfEsc(cl)+'</span>':''}`);
     }).join('');
     det+=sez('Giocatori')+gc;
@@ -459,7 +465,13 @@ function _trfCard(t){
   if(t.importo_recompra) cla.push(riga('Contro-riscatto'+(t.scadenza_recompra?' · '+_trfEsc(t.scadenza_recompra):''),mono(_trfM(t.importo_recompra))));
   if(t.percentuale_rivendita) cla.push(riga('% di rivendita',`${_trfEsc(t.percentuale_rivendita)}%`));
   if(t.scadenza_prestito) cla.push(riga('Scadenza prestito',_trfDataIt(t.scadenza_prestito)));
-  if(tipo.includes('Prestito Secco')) cla.push(riga('Lo stipendio lo paga',_trfEsc(_trfNomeSq(t.squadra_acquirente_id))));
+  if(tipo.includes('Prestito')){
+    const cfg0=(Array.isArray(t.giocatori_config)&&t.giocatori_config[0])||{};
+    const pO=cfg0.stipendio_pct_ospite;
+    if(pO!=null) cla.push(riga('Stipendio',`${_trfEsc(pO)}% ${_trfEsc(_trfNomeSq(t.squadra_acquirente_id))}<br><span style="color:var(--testo-dim);font-size:11px">${100-pO}% ${_trfEsc(_trfNomeSq(t.squadra_cedente_id))}</span>`));
+    else if(tipo.includes('Prestito Secco')) cla.push(riga('Lo stipendio lo paga',_trfEsc(_trfNomeSq(t.squadra_acquirente_id))));
+    if(cfg0.controriscatto) cla.push(riga('Controriscatto',mono(_trfM(cfg0.controriscatto.importo))));
+  }
   if(cla.length) det+=sez('Clausole')+cla.join('');
   if(t.note) det+=sez('Note')+`<div style="font-size:13px;color:var(--testo-dim);overflow-wrap:break-word">${_trfEsc(t.note)}</div>`;
   det+=sez('Data')+riga('Trattativa del',_trfDataIt(t.created_at));
@@ -555,6 +567,16 @@ async function _rivApplica(t){
       const r=await _rivConsuma(t,x);
       if(r&&r.pagato>0) showToast(`💸 Quota rivendita ${r.percentuale}% pagata: ${_trfM(r.pagato)}`);
     }
+    if(tipo.includes('Scambio')){                       // ogni giocatore di uno scambio può avere la sua % (definitivi)
+      for(const c of (Array.isArray(t.giocatori_config)?t.giocatori_config:[])){
+        const pc=parseFloat(c.percentuale_rivendita)||0;
+        if(c.tipo!=='definitivo'||!(pc>=1&&pc<=50)) continue;
+        const mio=(t.giocatori_cambio_ids||[]).map(String).includes(String(c.giocatore_id));
+        const venditore=mio?t.squadra_acquirente_id:t.squadra_cedente_id;
+        const { error }=await sb.from('diritti_rivendita').insert({giocatore_id:String(c.giocatore_id),beneficiario_id:String(venditore),percentuale:pc,trattativa_id:String(t.id),attivo:true});
+        if(error) throw error;
+      }
+    }
     const pct=parseFloat(t.percentuale_rivendita)||0;
     if(!tipo.includes('Scambio')&&t.giocatore_id&&pct>=1&&pct<=50){
       const { error }=await sb.from('diritti_rivendita').insert({giocatore_id:String(t.giocatore_id),beneficiario_id:String(t.squadra_cedente_id),percentuale:pct,trattativa_id:String(t.id),attivo:true});
@@ -592,4 +614,79 @@ async function _rivAnnulla(t){
     }
     await sb.from('diritti_rivendita').delete().eq('trattativa_id',String(t.id)).eq('attivo',true);
   }catch(e){ console.error('Annulla rivendita:',e); showToast('⚠️ Controlla a mano la % di rivendita di questa trattativa','error'); }
+}
+
+
+// ══════════════════════════════════════════════
+// PRESTITI: trattativa attiva, obbligo di riscatto automatico
+// ══════════════════════════════════════════════
+// Trova la trattativa di prestito di un giocatore (anche dentro uno scambio) e la sua configurazione.
+function _trattativaPrestito(g){
+  const lista=(typeof trattativeDB!=='undefined'?trattativeDB:[]).filter(t=>t.stato==='approvata'||t.stato==='completata');
+  let best=null;
+  lista.forEach(t=>{
+    const tipo=t.tipo||'';
+    let cfg=null;
+    if(tipo.includes('Scambio')){
+      const ids=[...(t.giocatori_ids_richiesti||[]),...(t.giocatori_cambio_ids||[]),t.giocatore_id].map(String);
+      if(!ids.includes(String(g.id))) return;
+      cfg=(t.giocatori_config||[]).find(c=>String(c.giocatore_id)===String(g.id));
+      if(!cfg||!String(cfg.tipo||'').startsWith('prestito')) return;
+    }else if(tipo.includes('Prestito')&&String(t.giocatore_id)===String(g.id)){
+      cfg=(t.giocatori_config||[]).find(c=>String(c.giocatore_id)===String(g.id))||{};
+    }else return;
+    if(!best||new Date(t.created_at||0)>new Date(best.t.created_at||0)) best={t,cfg};
+  });
+  return best;
+}
+
+// Il riscatto è obbligatorio? Obbligo puro; oppure "diritto che diventa obbligo" se ha fatto le presenze richieste.
+function _obbligoDovuto(g,tp){
+  if(!tp||!(parseFloat(g.riscatto)>0)) return false;
+  const t=tp.t, tipo=t.tipo||'';
+  if(tipo.includes('Scambio')) return (tp.cfg||{}).tipo==='prestito_obbligo';
+  if(tipo.includes('Obbligo di Riscatto')) return true;
+  if(tipo.includes('diventa Obbligo')){
+    const n=parseInt((t.condizioni_obbligo||{}).presenze)||0;
+    return n>0&&(parseInt(g.presenze)||0)>=n;
+  }
+  return false;
+}
+
+// Dopo un riscatto (voluto o obbligatorio): paga l'eventuale diritto di rivendita di prima e registra quello nuovo.
+async function _rivDopoRiscatto(tp,g,venditoreId,prezzo){
+  const t=tp.t;
+  const r0=await _rivConsuma(t,{gid:g.id,venditore:venditoreId,prezzo,rate:[]});
+  if(r0&&r0.pagato>0) showToast(`💸 Quota rivendita ${r0.percentuale}% pagata: ${_trfM(r0.pagato)}`);
+  const pct=parseFloat(String(t.tipo||'').includes('Scambio')?(tp.cfg||{}).percentuale_rivendita:t.percentuale_rivendita)||0;
+  if(pct>=1&&pct<=50){
+    const { error }=await sb.from('diritti_rivendita').insert({giocatore_id:String(g.id),beneficiario_id:String(venditoreId),percentuale:pct,trattativa_id:String(t.id),attivo:true});
+    if(error) throw error;
+  }
+}
+
+// Esegue il riscatto obbligatorio alla scadenza: chi ha il giocatore paga la cifra a chi lo aveva prestato e lo tiene definitivo.
+// Se il budget non basta si va in negativo (penalità). Se un altro dispositivo l'ha già eseguito, ci si ferma.
+async function eseguiRiscattoObbligatorio(g,tp){
+  const sq=squadreDB.find(x=>String(x.id)===String(g.squadra_id));
+  const sqPropr=squadreDB.find(x=>String(x.id)===String(g.squadra_propr));
+  const prezzo=Math.round(parseFloat(g.riscatto)||0);
+  if(!sq||!sqPropr||!(prezzo>0)) return false;
+  const upd={contratto:'Titolo Definitivo',badge:null,squadra_propr:null,scadenza:null,riscatto:null,scadenza_riscatto:null,squadra_originale_id:null};
+  const claim=await sb.from('giocatori').update(upd).eq('id',g.id).eq('badge','P').select();
+  if(claim.error||!claim.data||!claim.data.length) return false;           // già eseguito altrove
+  try{
+    await _rivMuovi(sq.id,sqPropr.id,prezzo,`Riscatto obbligatorio: ${g.nome}`);
+    await sb.from('trattative').update({stato:'completata'}).eq('id',tp.t.id);
+    const tIdx=trattativeDB.findIndex(x=>x.id===tp.t.id); if(tIdx>=0) trattativeDB[tIdx].stato='completata';
+    try{ await _rivDopoRiscatto(tp,g,sqPropr.id,prezzo); }
+    catch(e){ console.warn('Futura rivendita obbligo:',e.message); showToast('⚠️ Riscatto fatto, ma la % di futura rivendita non è stata gestita: controllala a mano','error'); }
+  }finally{
+    const gIdx=giocatoriDB.findIndex(x=>String(x.id)===String(g.id));
+    if(gIdx>=0) giocatoriDB[gIdx]={...giocatoriDB[gIdx],...upd};
+  }
+  logStoricoGiocatore(g.id,'riscatto',{squadra_da:sqPropr.id,squadra_a:sq.id,tipo_contratto:'Titolo Definitivo',importo:prezzo,note:'Obbligo di riscatto a scadenza'});
+  showToast(`🔒 Obbligo di riscatto: ${g.nome} resta a ${sq.nome} (${_trfM(prezzo)} a ${sqPropr.nome})`);
+  if(sq.budget<0) showToast(`⚠️ ${sq.nome} chiude in negativo dopo il riscatto di ${g.nome}`,'error');
+  return true;
 }

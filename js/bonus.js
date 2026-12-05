@@ -98,6 +98,8 @@ function apriNuovaTrattativa(giocatore=null){
   clausoleRecompraTemp={};
   bonusList=[];
   defReset();
+  prReset();
+  scExtra={};
 
   // Info giocatore target
   const info=document.getElementById('trattativa-giocatore-info');
@@ -210,6 +212,7 @@ function aggiornaDettagliScambio(){
           <input class="form-input" type="text" id="scambio-valore-${gId}" placeholder="Es. 5 oppure 5.5" style="font-size:12px;padding:6px 8px">
         </div>
       </div>
+      <div id="scambio-extra-${gId}"></div>
       <label style="display:flex;align-items:center;gap:6px;font-size:10px;cursor:pointer;margin:8px 0 0">
         <input type="checkbox" id="scambio-recompra-chk-${gId}" onchange="toggleRecompraGiocatore(${gId})"> Contro-riscatto (il cedente può riprenderselo in futuro)
       </label>
@@ -225,7 +228,36 @@ function aggiornaDettagliScambio(){
 
 let clausoleRecompraTemp={}; // gId -> [{anno, importo}]
 
+// Dettagli per giocatore nello scambio: definitivo = % futura rivendita; prestito = scadenza, stipendio %, riscatto
+let scExtra={};
+function scGet(gId){
+  if(!scExtra[gId]) scExtra[gId]={scadp:prScadenzaDefault(),stip:'100',risc:'',riscScad:prScadenzaDefault(),riv:''};
+  return scExtra[gId];
+}
+function scRenderExtra(gId){
+  const box=document.getElementById(`scambio-extra-${gId}`);
+  if(!box) return;
+  const tipo=document.getElementById(`scambio-tipo-${gId}`)?.value||'definitivo';
+  const e=scGet(gId);
+  const inp="font-size:12px;padding:6px 8px";
+  const campo=(lab,inner)=>`<div style="margin-top:6px"><div style="font-size:10px;color:var(--testo-dim);margin-bottom:3px">${lab}</div>${inner}</div>`;
+  let h='';
+  if(tipo==='definitivo'){
+    h+=campo('% futura rivendita a chi cede (1-50, vuoto = nessuna)',`<input class="form-input" type="number" min="1" max="50" value="${_defEsc(e.riv)}" oninput="scGet(${gId}).riv=this.value" style="${inp}">`);
+  }else{
+    h+=campo('Scadenza prestito',`<input class="form-input" type="date" value="${_defEsc(e.scadp)}" onchange="scGet(${gId}).scadp=this.value" style="${inp}">`);
+    h+=campo('Stipendio: % a chi lo riceve (il resto a chi lo presta)',`<input class="form-input" type="number" min="0" max="100" value="${_defEsc(e.stip)}" oninput="scGet(${gId}).stip=this.value" style="${inp}">`);
+    if(tipo!=='prestito'){
+      h+=campo('Cifra riscatto (M)',`<input class="form-input" type="text" inputmode="decimal" value="${_defEsc(e.risc)}" placeholder="Es. 40" oninput="scGet(${gId}).risc=this.value" style="${inp}">`);
+      h+=campo('Scadenza riscatto',`<input class="form-input" type="date" value="${_defEsc(e.riscScad)}" onchange="scGet(${gId}).riscScad=this.value" style="${inp}">`);
+      h+=campo('% futura rivendita se riscattato (1-50, vuoto = nessuna)',`<input class="form-input" type="number" min="1" max="50" value="${_defEsc(e.riv)}" oninput="scGet(${gId}).riv=this.value" style="${inp}">`);
+    }
+  }
+  box.innerHTML=h;
+}
+
 function toggleRecompraGiocatore(gId){
+  scRenderExtra(gId);
   const tipo=document.getElementById(`scambio-tipo-${gId}`)?.value;
   const chk=document.getElementById(`scambio-recompra-chk-${gId}`);
   const box=document.getElementById(`scambio-recompra-box-${gId}`);
@@ -378,6 +410,123 @@ function defCostruisci(dati){
   return true;
 }
 
+// ═══════════════════════════════════════════════
+// PRESTITO — modulo nuovo (secco, diritto di riscatto, obbligo di riscatto)
+// Si salva con i nomi di tipo di prima (Prestito Secco, Prestito con Diritto di Riscatto,
+// Prestito con Diritto che diventa Obbligo, Prestito con Obbligo di Riscatto) e gli stessi campi.
+// I dati nuovi (stipendio a %, controriscatto, recompra per anno) stanno in giocatori_config.
+// La % di futura rivendita scatta quando il giocatore viene riscattato.
+// ═══════════════════════════════════════════════
+let prSub='secco', prCifra='', prScad='', prRisc='', prRiscScad='', prObb='no', prPres='25', prContr='no', prContrCifra='', prStip='100', prRiv='', prRecOn=false, prRec=[], prBonus=[];
+
+function prScadenzaDefault(){ const d=new Date(), y=(d.getMonth()>=6)?d.getFullYear()+1:d.getFullYear(); return y+'-06-30'; }
+function prReset(){ prSub='secco'; prCifra=''; prScad=prScadenzaDefault(); prRisc=''; prRiscScad=prScadenzaDefault(); prObb='no'; prPres='25'; prContr='no'; prContrCifra=''; prStip='100'; prRiv=''; prRecOn=false; prRec=[]; prBonus=[]; }
+
+function _prBonusRows(){
+  const stile="padding:9px;font-size:14px";
+  let bon='';
+  prBonus.forEach((b,k)=>{
+    const t=DEF_BONUS_TIPI.find(x=>x[0]===b.t)||DEF_BONUS_TIPI[0];
+    const etichetta=b.t==='classifica'?'Entro la posizione':(b.t==='trofeo'?'Quanti trofei':'Totale da raggiungere');
+    bon+=`<div style="background:var(--grigio-medio);border-radius:10px;padding:10px;margin-bottom:8px">
+      <div style="display:flex;gap:8px;margin-bottom:8px"><select class="form-select" onchange="prBonus[${k}].t=this.value;prRender()" style="${stile}">${DEF_BONUS_TIPI.map(x=>`<option value="${x[0]}" ${x[0]===b.t?'selected':''}>${x[1]}</option>`).join('')}</select><button type="button" onclick="prBonus.splice(${k},1);prRender()" style="background:rgba(255,68,68,0.15);border:none;color:var(--rosso);border-radius:6px;padding:8px 10px;cursor:pointer">✕</button></div>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+        <div><div style="font-size:10px;color:var(--testo-dim);margin-bottom:3px">${etichetta}</div><input class="form-input" type="number" min="1" step="1" value="${_defEsc(b.s)}" oninput="prBonus[${k}].s=this.value" style="${stile}"></div>
+        ${t[2]?`<div><div style="font-size:10px;color:var(--testo-dim);margin-bottom:3px">In quanti anni</div><select class="form-select" onchange="prBonus[${k}].a=parseInt(this.value)" style="${stile}">${[1,2,3,4,5].map(n=>`<option value="${n}" ${n===(b.a||1)?'selected':''}>${n===1?'1 anno':n+' anni'}</option>`).join('')}</select></div>`:'<div></div>'}
+        <div style="grid-column:1/-1"><div style="font-size:10px;color:var(--testo-dim);margin-bottom:3px">Bonus (M FM)</div><input class="form-input" type="text" inputmode="decimal" value="${_defEsc(b.i)}" placeholder="Es. 2.5" oninput="prBonus[${k}].i=this.value" style="${stile}"></div>
+      </div></div>`;
+  });
+  return bon+`<button type="button" class="btn-secondary" onclick="if(prBonus.length>=8){showToast('Massimo 8 bonus','error');return;}prBonus.push({t:'gol',s:'',a:1,i:''});prRender()" style="font-size:12px;padding:6px 12px">+ Aggiungi bonus</button>`;
+}
+
+function prRender(){
+  const box=document.getElementById('campo-prestito-nuovo');
+  if(!box) return;
+  const stile="padding:9px;font-size:14px";
+  const estati=defMercati().filter(k=>k.startsWith('Estate'));
+  const card=(titolo,corpo,col)=>`<div style="background:var(--grigio-scuro);border:1px solid ${col||'var(--grigio-chiaro)'};border-radius:12px;padding:12px;margin-bottom:12px"><div style="font-family:'Bebas Neue',sans-serif;font-size:15px;letter-spacing:1px;color:var(--oro);margin-bottom:10px">${titolo}</div>${corpo}</div>`;
+  const riga=(lab,inner)=>`<div style="display:flex;align-items:center;gap:8px;margin-bottom:8px"><span style="font-size:12px;min-width:92px">${lab}</span>${inner}</div>`;
+  const seg=['secco','diritto','obbligo'].map(k=>`<button type="button" onclick="prSub='${k}';prRender()" style="flex:1;padding:10px 4px;border-radius:10px;border:1px solid ${prSub===k?'var(--oro)':'var(--grigio-chiaro)'};background:${prSub===k?'var(--oro)':'var(--grigio)'};color:${prSub===k?'var(--nero)':'var(--testo)'};font-size:14px;font-weight:${prSub===k?'700':'400'};cursor:pointer">${k==='secco'?'Secco':k==='diritto'?'Diritto':'Obbligo'}</button>`).join('');
+  let h=`<div style="display:flex;gap:6px;margin-bottom:12px">${seg}</div>`;
+  h+=card('🔄 PRESTITO',
+    riga('Cifra prestito',`<input class="form-input" type="text" inputmode="decimal" value="${_defEsc(prCifra)}" placeholder="Es. 5 (vuoto = 0)" oninput="prCifra=this.value" style="${stile}"><span style="font-size:11px;color:var(--testo-dim)">M</span>`)+
+    riga('Scadenza',`<input class="form-input" type="date" value="${_defEsc(prScad)}" onchange="prScad=this.value" style="${stile}">`));
+  if(prSub!=='secco'){
+    let r=riga('Cifra riscatto',`<input class="form-input" type="text" inputmode="decimal" value="${_defEsc(prRisc)}" placeholder="Es. 40" oninput="prRisc=this.value" style="${stile}"><span style="font-size:11px;color:var(--testo-dim)">M</span>`)+
+      riga('Scadenza',`<input class="form-input" type="date" value="${_defEsc(prRiscScad)}" onchange="prRiscScad=this.value" style="${stile}">`);
+    if(prSub==='diritto'){
+      r+=riga('Può diventare obbligo',`<select class="form-select" onchange="prObb=this.value;prRender()" style="${stile}"><option value="no" ${prObb==='no'?'selected':''}>No</option><option value="si" ${prObb==='si'?'selected':''}>Sì</option></select>`);
+      if(prObb==='si') r+=riga('Se fa almeno',`<input class="form-input" type="number" min="1" value="${_defEsc(prPres)}" oninput="prPres=this.value" style="${stile}"><span style="font-size:11px;color:var(--testo-dim);white-space:nowrap">presenze</span>`)+`<div style="font-size:11px;color:var(--testo-dim);margin:-2px 0 8px">Se le raggiunge, il riscatto diventa obbligatorio.</div>`;
+    }
+    r+=riga('Controriscatto',`<select class="form-select" onchange="prContr=this.value;prRender()" style="${stile}"><option value="no" ${prContr==='no'?'selected':''}>No</option><option value="si" ${prContr==='si'?'selected':''}>Sì</option></select>`);
+    if(prContr==='si') r+=riga('Cifra',`<input class="form-input" type="text" inputmode="decimal" value="${_defEsc(prContrCifra)}" placeholder="Es. 45" oninput="prContrCifra=this.value" style="${stile}"><span style="font-size:11px;color:var(--testo-dim)">M</span>`);
+    h+=card('🔑 RISCATTO',r);
+  }
+  const pO=Math.max(0,Math.min(100,parseFloat(prStip)||0));
+  h+=card('💶 STIPENDIO',
+    riga('Chi lo riceve',`<input class="form-input" type="number" min="0" max="100" step="1" value="${pO}" oninput="prStip=this.value;document.getElementById('pr-stip-lui').textContent=(100-Math.max(0,Math.min(100,parseFloat(this.value)||0)))+'%'" style="${stile}"><span style="font-size:11px;color:var(--testo-dim)">% (tu)</span>`)+
+    `<div style="display:flex;justify-content:space-between;font-size:13px"><span>Chi lo presta paga</span><span id="pr-stip-lui" style="font-family:'Space Mono',monospace;font-weight:700;color:var(--oro)">${100-pO}%</span></div><div style="font-size:11px;color:var(--testo-dim);margin-top:6px">Di solito 100% a chi ha il giocatore in rosa. La somma fa sempre 100.</div>`);
+  if(prSub!=='secco') h+=card('📈 FUTURA RIVENDITA',`<div style="display:flex;align-items:center;gap:8px"><span style="font-size:12px;min-width:92px">% a chi presta</span><input class="form-input" type="number" min="1" max="50" step="1" value="${_defEsc(prRiv)}" placeholder="Vuoto = nessuna" oninput="prRiv=this.value" style="${stile}"><span style="font-size:11px;color:var(--testo-dim);white-space:nowrap">da 1% a 50%</span></div><div style="font-size:11px;color:var(--testo-dim);margin-top:6px">Scatta se il giocatore viene riscattato, sulla prima rivendita (anche svincolo, tranne a 0).</div>`);
+  let rec=`<select class="form-select" onchange="prRecOn=this.value==='si';if(prRecOn&&!prRec.length)prRec.push({m:'${estati[0]||''}',i:''});prRender()" style="${stile};margin-bottom:8px"><option value="no" ${!prRecOn?'selected':''}>No</option><option value="si" ${prRecOn?'selected':''}>Sì</option></select>`;
+  if(prRecOn){
+    prRec.forEach((r,k)=>{ rec+=`<div style="display:flex;align-items:center;gap:8px;margin-bottom:8px"><span style="font-size:12px;min-width:44px">Entro</span><select class="form-select" onchange="prRec[${k}].m=this.value" style="${stile};flex:1.5">${_defOpt(estati,r.m)}</select><input class="form-input" type="text" inputmode="decimal" value="${_defEsc(r.i)}" placeholder="Es. 50" oninput="prRec[${k}].i=this.value" style="${stile};flex:1"><span style="font-size:11px;color:var(--testo-dim)">M</span><button type="button" onclick="prRec.splice(${k},1);prRender()" style="background:rgba(255,68,68,0.15);border:none;color:var(--rosso);border-radius:6px;padding:8px 10px;cursor:pointer">✕</button></div>`; });
+    rec+=`<button type="button" class="btn-secondary" onclick="prRec.push({m:'${estati[0]||''}',i:''});prRender()" style="font-size:12px;padding:6px 12px">+ Aggiungi anno</button><div style="font-size:11px;color:var(--testo-dim);margin-top:6px">Facoltativa, anche un solo anno.</div>`;
+  }
+  h+=card('🔒 RECOMPRA',rec);
+  h+=card('🎯 BONUS',_prBonusRows(),'rgba(0,255,135,0.2)');
+  box.innerHTML=h;
+}
+
+// Completa i dati della trattativa dal modulo prestito. Restituisce true oppure il testo dell'errore.
+function prCostruisci(dati){
+  if(!prScad) return 'Scrivi la scadenza del prestito';
+  dati.importo=parseM(prCifra)||0;
+  dati.direzione_importo='pago';
+  dati.scadenza_prestito=prScad;
+  const cfg={giocatore_id:dati.giocatore_id,tipo:'prestito',valore:0};
+  const pctOspite=Math.max(0,Math.min(100,parseFloat(prStip)));
+  if(isNaN(pctOspite)) return 'Scrivi la % di stipendio';
+  cfg.stipendio_pct_ospite=pctOspite;
+  if(prSub==='secco') dati.tipo='Prestito Secco';
+  else{
+    const imp=parseM(prRisc)||0;
+    if(!(imp>0)) return 'Scrivi la cifra del riscatto';
+    if(!prRiscScad) return 'Scrivi la scadenza del riscatto';
+    dati.importo_riscatto=imp; dati.scadenza_riscatto=prRiscScad;
+    if(prSub==='obbligo') dati.tipo='Prestito con Obbligo di Riscatto';
+    else if(prObb==='si'){
+      const pres=parseInt(prPres)||0;
+      if(!(pres>0)) return 'Scrivi quante presenze fanno scattare l\'obbligo';
+      dati.tipo='Prestito con Diritto che diventa Obbligo';
+      dati.condizioni_obbligo={presenze:pres,gol:0,assist:0,classifica:0};
+      dati.note=(dati.note?dati.note+' | ':'')+`⚡ Obbligo scatta se: ${pres} presenze`;
+    } else dati.tipo='Prestito con Diritto di Riscatto';
+    if(prContr==='si'){ const c=parseM(prContrCifra)||0; if(!(c>0)) return 'Scrivi la cifra del controriscatto'; cfg.controriscatto={importo:c}; }
+    const riv=parseFloat(prRiv);
+    if(prRiv!==''){ if(!(riv>=1&&riv<=50)) return 'La % di rivendita va da 1 a 50'; dati.percentuale_rivendita=riv; }
+  }
+  if(prRecOn){
+    const cl=[];
+    for(const r of prRec){ const i=parseM(r.i)||0; if(!r.m||!(i>0)) return 'Completa le righe della recompra (anno e cifra)'; cl.push({anno:parseInt(String(r.m).split(' ')[1]),importo:i}); }
+    if(cl.length) cfg.clausole_recompra=cl.sort((a,b)=>a.anno-b.anno);
+  }
+  dati.giocatori_config=[cfg];
+  const bon=[];
+  for(const b of prBonus){
+    const i=parseM(b.i)||0, sogl=parseInt(b.s)||0;
+    if(!(i>0)||!(sogl>0)) return 'Completa i bonus (numero e importo)';
+    const el={tipo:b.t,soglia:sogl,importo:i};
+    if((DEF_BONUS_TIPI.find(x=>x[0]===b.t)||[])[2]) el.anni=b.a||1;
+    bon.push(el);
+  }
+  if(bon.length){
+    dati.bonus_performance=bon;
+    const nome={classifica:'Classifica',trofeo:'Trofei',presenze:'Presenze',gol:'Gol',assist:'Assist'};
+    dati.note=(dati.note?dati.note+' | ':'')+'🎯 Bonus: '+bon.map(b=>`${nome[b.tipo]}${b.tipo==='classifica'?' entro il ':' ≥ '}${b.soglia}${b.anni>1?' in '+b.anni+' anni':''} → +${_defM(b.importo)}`).join(' | ');
+  }
+  return true;
+}
+
 function aggiornaCampiTrattativa(){
   const tipo=document.getElementById('trat-tipo').value;
   const isPresto=tipo.includes('Prestito');
@@ -388,13 +537,16 @@ function aggiornaCampiTrattativa(){
   const isRecompra=tipo.includes('Clausola');
 
   const nuovoDef=tipo==='Titolo Definitivo';
-  document.querySelectorAll('.blk-old-def').forEach(el=>{el.style.display=nuovoDef?'none':'';});
+  const prestNuovo=tipo==='Prestito';
+  document.querySelectorAll('.blk-old-def').forEach(el=>{el.style.display=(nuovoDef||prestNuovo)?'none':'';});
+  const elPr=document.getElementById('campo-prestito-nuovo');
+  if(elPr){ elPr.style.display=prestNuovo?'block':'none'; if(prestNuovo) prRender(); }
   const elDef=document.getElementById('campo-definitivo-nuovo');
   if(elDef){ elDef.style.display=nuovoDef?'block':'none'; if(nuovoDef) defRender(); }
   document.getElementById('campo-importo').style.display=(!isScambio&&!isPresto&&!nuovoDef)?'block':'none';
-  const elImpPrestito=document.getElementById('campo-importo-prestito'); if(elImpPrestito) elImpPrestito.style.display=isPresto?'block':'none';
+  const elImpPrestito=document.getElementById('campo-importo-prestito'); if(elImpPrestito) elImpPrestito.style.display=(isPresto&&!prestNuovo)?'block':'none';
   document.getElementById('campo-scambio').style.display=isScambio?'block':'none';
-  document.getElementById('campo-prestito-trat').style.display=isPresto?'block':'none';
+  document.getElementById('campo-prestito-trat').style.display=(isPresto&&!prestNuovo)?'block':'none';
   document.getElementById('campo-riscatto-trat').style.display=(hasRiscatto||hasObbligo)?'block':'none';
   document.getElementById('campo-condizioni-obbligo').style.display=hasCondizioni?'block':'none';
   document.getElementById('campo-recompra').style.display=isRecompra?'block':'none';
@@ -434,8 +586,9 @@ async function inviaTrattativa(){
   if(!sqRicevente){showToast('❌ Squadra non trovata','error');return;}
 
   const defNuovo=tipo==='Titolo Definitivo';
-  const usaRate=!defNuovo&&document.getElementById('trat-usa-rate').checked;
-  const usaBonus=!defNuovo&&document.getElementById('trat-usa-bonus').checked;
+  const prestNuovo=tipo==='Prestito';
+  const usaRate=!defNuovo&&!prestNuovo&&document.getElementById('trat-usa-rate').checked;
+  const usaBonus=!defNuovo&&!prestNuovo&&document.getElementById('trat-usa-bonus').checked;
   const hasCondizioni=tipo.includes('diventa Obbligo');
 
   // Bonus performance
@@ -473,7 +626,7 @@ async function inviaTrattativa(){
     giocatori_ids:[trattativaGiocatoreTarget.id],
     stato:'in_attesa',
     note:document.getElementById('trat-note').value||null,
-    percentuale_rivendita:defNuovo?null:(parseFloat(document.getElementById('trat-rivendita').value)||null),
+    percentuale_rivendita:(defNuovo||prestNuovo)?null:(parseFloat(document.getElementById('trat-rivendita').value)||null),
     giocatori_cambio_ids:giocatoriScambio,
     condizioni_obbligo:condizioniObbligo,
     rate:usaRate?rateList.filter(r=>r.importo&&r.data).map(r=>({importo:parseM(r.importo),data:r.data,pagata:false})):[],
@@ -492,6 +645,7 @@ async function inviaTrattativa(){
     }
   }
   if(defNuovo){ const esito=defCostruisci(dati); if(esito!==true){showToast('❌ '+esito,'error');return;} }
+  if(prestNuovo){ const esito=prCostruisci(dati); if(esito!==true){showToast('❌ '+esito,'error');return;} }
   if(tipo.includes('Clausola Recompra')){
     dati.importo_recompra=parseM(document.getElementById('trat-importo-recompra').value)||null;
     dati.scadenza_recompra=document.getElementById('trat-scadenza-recompra').value||null;
@@ -503,12 +657,32 @@ async function inviaTrattativa(){
     if(!giocatoriMiei.length&&!giocatoriSuoi.length){showToast('❌ Seleziona almeno un giocatore per parte','error');return;}
     // Configurazione per-giocatore (tipo contratto): letta dai select mostrati
     // per ogni giocatore selezionato in aggiornaDettagliScambio()
-    dati.giocatori_config=[...giocatoriMiei,...giocatoriSuoi].map(gId=>{
+    dati.giocatori_config=[];
+    for(const gId of [...giocatoriMiei,...giocatoriSuoi]){
+      const tipoG=document.getElementById(`scambio-tipo-${gId}`)?.value||'definitivo';
       const cfg={
         giocatore_id:gId,
-        tipo:document.getElementById(`scambio-tipo-${gId}`)?.value||'definitivo',
+        tipo:tipoG,
         valore:parseM(document.getElementById(`scambio-valore-${gId}`)?.value)||0,
       };
+      const e=scGet(gId);
+      const nomeG=(giocatoriDB.find(x=>x.id===gId)||{}).nome||'il giocatore';
+      const pRiv=parseFloat(e.riv);
+      if(tipoG==='definitivo'){
+        if(e.riv!==''){ if(!(pRiv>=1&&pRiv<=50)){showToast(`❌ ${nomeG}: la % di rivendita va da 1 a 50`,'error');return;} cfg.percentuale_rivendita=pRiv; }
+      }else{
+        if(!e.scadp){showToast(`❌ ${nomeG}: scrivi la scadenza del prestito`,'error');return;}
+        cfg.scadenza_prestito=e.scadp;
+        const sp=parseFloat(e.stip);
+        cfg.stipendio_pct_ospite=isNaN(sp)?100:Math.max(0,Math.min(100,sp));
+        if(tipoG!=='prestito'){
+          const ri=parseM(e.risc)||0;
+          if(!(ri>0)){showToast(`❌ ${nomeG}: scrivi la cifra del riscatto`,'error');return;}
+          if(!e.riscScad){showToast(`❌ ${nomeG}: scrivi la scadenza del riscatto`,'error');return;}
+          cfg.importo_riscatto=ri; cfg.scadenza_riscatto=e.riscScad;
+          if(e.riv!==''){ if(!(pRiv>=1&&pRiv<=50)){showToast(`❌ ${nomeG}: la % di rivendita va da 1 a 50`,'error');return;} cfg.percentuale_rivendita=pRiv; }
+        }
+      }
       if(document.getElementById(`scambio-recompra-chk-${gId}`)?.checked){
         const clausole=(clausoleRecompraTemp[gId]||[])
           .filter(c=>c.anno&&c.importo)
@@ -516,8 +690,8 @@ async function inviaTrattativa(){
           .sort((a,b)=>a.anno-b.anno);
         if(clausole.length) cfg.clausole_recompra=clausole;
       }
-      return cfg;
-    });
+      dati.giocatori_config.push(cfg);
+    }
     if(dati.importo>0){
       const dirCong=document.getElementById('trat-direzione-conguaglio')?.value||'pago';
       dati.direzione_importo=dirCong;
@@ -535,7 +709,7 @@ async function inviaTrattativa(){
     const acconto=parseM(document.getElementById('trat-acconto-immediato')?.value)||0;
     if(acconto>0) dati.acconto_immediato=acconto;
   }
-  if(tipo.includes('Prestito')){
+  if(tipo.includes('Prestito')&&!prestNuovo){
     dati.importo=parseM(document.getElementById('trat-cifra-prestito')?.value)||0;
     dati.scadenza_prestito=document.getElementById('trat-scadenza-prestito').value||null;
   }

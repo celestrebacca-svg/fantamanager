@@ -94,17 +94,22 @@ async function controllaPrestatiScaduti(){
     oggi.setHours(0,0,0,0);
 
     // Cerca giocatori in prestito con scadenza passata
+    const scaduta=d=>{ if(!d) return false; const x=new Date(d); x.setHours(0,0,0,0); return x<=oggi; };
     const inPrestito=giocatoriDB.filter(g=>{
       if(g.badge!=='P') return false;
-      if(!g.scadenza) return false;
-      const scad=new Date(g.scadenza);
-      scad.setHours(0,0,0,0);
-      return scad<=oggi;
+      return scaduta(g.scadenza)||scaduta(g.scadenza_riscatto);      // scade il prestito o la data del riscatto
     });
 
     if(!inPrestito.length) return;
 
     for(const g of inPrestito){
+      // Obbligo di riscatto (anche "diritto che diventa obbligo" se ha fatto le presenze): paga e resta, non rientra
+      const tp=(typeof _trattativaPrestito==='function')?_trattativaPrestito(g):null;
+      if(typeof _obbligoDovuto==='function'&&_obbligoDovuto(g,tp)){
+        try{ await eseguiRiscattoObbligatorio(g,tp); }catch(e){ console.warn('Riscatto obbligatorio:',e); }
+        continue;
+      }
+      if(!scaduta(g.scadenza)) continue;                              // solo la data del riscatto è passata: il prestito continua
       // squadra_propr = chi possiede il cartellino (torna lì)
       // squadra_propr contiene l'id stringa della squadra (es. "damiano")
       // squadra_propr può avere maiuscole diverse dall'id — normalizza in minuscolo

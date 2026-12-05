@@ -399,6 +399,16 @@ async function stipSalva() {
       return;
     }
     if (!g.squadra_id || bloccate.has(String(g.squadra_id))) return;
+    // prestito con stipendio a percentuale: chi lo ha in rosa paga la sua parte, chi lo ha prestato il resto
+    const tp = typeof _trattativaPrestito === 'function' ? _trattativaPrestito(g) : null;
+    const cfgPr = tp ? tp.cfg : null;
+    if (g.badge === 'P' && cfgPr && cfgPr.stipendio_pct_ospite != null && cfgPr.stipendio_pct_ospite < 100) {
+      const pO = cfgPr.stipendio_pct_ospite;
+      if (pO > 0) riga(g, g.squadra_id, x.eur * pO / 100, 'prestito ' + pO + '%');
+      const prop = g.squadra_propr || tp.t.squadra_cedente_id;
+      if (prop && !bloccate.has(String(prop))) riga(g, prop, x.eur * (100 - pO) / 100, 'prestito ' + (100 - pO) + '% a chi lo ha prestato');
+      return;
+    }
     riga(g, g.squadra_id, x.eur, '');
   });
   const ids = ok.map(x => String(x.gid));

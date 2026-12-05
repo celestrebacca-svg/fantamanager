@@ -29,6 +29,16 @@ async function esCaricaGiornate() {
   return data || [];
 }
 
+// Risultati del campionato inseriti nelle competizioni (comp_partite): sono i risultati ufficiali di ogni settimana.
+async function esCaricaPartiteCampionato() {
+  try {
+    const { data, error } = await sb.from("comp_partite")
+      .select("giornata,squadra_casa_id,squadra_ospite_id,punti_casa,punti_ospite,giocata")
+      .eq("competizione", "campionato").eq("stagione", STAGIONE_CORRENTE);
+    return error ? [] : (data || []);
+  } catch (e) { return []; }
+}
+
 // Squadre lette FRESCHE dal database: dopo un import sponsor tifosi e budget cambiano, la copia in memoria può essere vecchia.
 async function esCaricaSquadre() {
   const { data, error } = await sb.from("squadre")
@@ -50,25 +60,42 @@ async function esAssicuraNomi(squadre) {
   for (const g of data || []) gsGiocatoriCache[String(g.id)] = g.nome;
 }
 
-// Classifica PRIMA della giornata N, dalle giornate importate: 3 vittoria, 1 pareggio, 0 sconfitta.
-// Vince chi ha il punteggio totale più alto (come competizioni.js). A parità di punti: Magic punti totale.
-function esClassificaPrima(righe, N, squadre) {
+// Classifica PRIMA della giornata N, costruita dai risultati di ogni giornata: 3 vittoria, 1 pareggio, 0 sconfitta.
+// Vince chi ha il punteggio più alto. A parità di punti: totale dei punti fatti.
+// Fonte dei risultati, giornata per giornata:
+//  1) il campionato delle competizioni (comp_partite, partite giocate);
+//  2) se per quella giornata non ci sono partite lì, le giornate importate (giornate_import).
+// La lista restituita ha anche .copertura = { campionato:[giornate], importate:[giornate], mancanti:[giornate], partite:n }.
+function esClassificaPrima(righe, N, squadre, partite) {
   const st = {};
-  squadre.forEach(s => { st[s.id] = { id: s.id, punti: 0, magic: 0, giocate: 0 }; });
-  const passate = righe.filter(r => r.giornata < N);
+  squadre.forEach(s => { st[String(s.id)] = { id: s.id, punti: 0, magic: 0, giocate: 0 }; });
+  const matches = [], visti = new Set();
+  const part = (partite || []).filter(p => p.giocata && p.giornata && p.giornata < N && p.punti_casa != null && p.punti_ospite != null);
+  const gCamp = new Set(part.map(p => p.giornata));
+  part.forEach(p => matches.push({ a: p.squadra_casa_id, b: p.squadra_ospite_id, pa: Number(p.punti_casa) || 0, pb: Number(p.punti_ospite) || 0 }));
+  const gImp = new Set();
+  const passate = righe.filter(r => r.giornata < N && !gCamp.has(r.giornata));
   for (const r of passate) {
-    const mio = st[r.squadra_id];
-    if (!mio) continue;
-    const a = Number(r.totale) || 0;
-    mio.magic += a;
-    const avv = passate.find(x => x.giornata === r.giornata && x.squadra_id === r.avversario_id);
+    if (!r.avversario_id) continue;
+    const chiave = r.giornata + "|" + [String(r.squadra_id), String(r.avversario_id)].sort().join("|");
+    if (visti.has(chiave)) continue;
+    const avv = passate.find(x => x.giornata === r.giornata && String(x.squadra_id) === String(r.avversario_id));
     if (!avv) continue;
-    const b = Number(avv.totale) || 0;
-    mio.giocate++;
-    mio.punti += a > b ? 3 : a === b ? 1 : 0;
+    visti.add(chiave); gImp.add(r.giornata);
+    matches.push({ a: r.squadra_id, b: r.avversario_id, pa: Number(r.totale) || 0, pb: Number(avv.totale) || 0 });
+  }
+  for (const m of matches) {
+    const A = st[String(m.a)], B = st[String(m.b)];
+    if (!A || !B) continue;
+    A.magic += m.pa; B.magic += m.pb; A.giocate++; B.giocate++;
+    if (m.pa > m.pb) A.punti += 3; else if (m.pa < m.pb) B.punti += 3; else { A.punti += 1; B.punti += 1; }
   }
   const lista = Object.values(st).sort((x, y) => y.punti - x.punti || y.magic - x.magic);
   lista.forEach((s, i) => { s.posizione = i + 1; });
+  const coperte = new Set([...gCamp, ...gImp]);
+  const mancanti = [];
+  for (let g = 1; g < N; g++) if (!coperte.has(g)) mancanti.push(g);
+  lista.copertura = { campionato: [...gCamp].sort((x, y) => x - y), importate: [...gImp].sort((x, y) => x - y), mancanti, partite: matches.length };
   return lista;
 }
 
@@ -148,20 +175,20 @@ async function esAnteprima(N, usaCache) {
   let dati;
   if (usaCache && esCache && esCache.N === N) dati = esCache;
   else {
-    const [righe, squadre] = await Promise.all([esCaricaGiornate(), esCaricaSquadre()]);
+    const [righe, squadre, partite] = await Promise.all([esCaricaGiornate(), esCaricaSquadre(), esCaricaPartiteCampionato()]);
     await esAssicuraNomi(squadre);
     await gsCaricaMappaNomi();
-    dati = esCache = { N, righe, squadre };
+    dati = esCache = { N, righe, squadre, partite };
   }
-  const { righe, squadre } = dati;
+  const { righe, squadre, partite } = dati;
   const delN = righe.filter(r => r.giornata === N);
   if (!delN.length) throw new Error(`La giornata ${N} non risulta ancora importata`);
 
   const { data: gia, error: eG } = await sb.from("sponsor_eventi").select("id,tipo_sponsor").eq("giornata", N).like("tipo_sponsor", "stadio_%");
   if (eG) throw eG;
 
-  const classifica = esClassificaPrima(righe, N, squadre);
-  const haStorico = righe.some(r => r.giornata < N);
+  const classifica = esClassificaPrima(righe, N, squadre, partite);
+  const haStorico = classifica.copertura.partite > 0;
   const posDi = sq => haStorico ? (classifica.find(s => s.id === sq.id) || {}).posizione : (sq.piazzamento || 12);
 
   const out = [];
@@ -187,7 +214,7 @@ async function esAnteprima(N, usaCache) {
     });
   }
   const daScegliere = out.reduce((n, r) => n + r.sel.filter(s => s.stato === "daScegliere" || s.stato === "errore").length, 0);
-  return { giornata: N, haStorico, classifica, gia: (gia || []).length, daScegliere, righe: out };
+  return { giornata: N, haStorico, classifica, copertura: classifica.copertura, gia: (gia || []).length, daScegliere, righe: out };
 }
 
 // Righe da scrivere nel log sponsor (solo importi diversi da zero)
@@ -337,7 +364,18 @@ function esHtml(res) {
   }
   return azione +
     (res.haStorico ? "" : `<div style="font-size:11px;color:var(--testo-dim);margin-bottom:8px">Nessuna giornata precedente: uso il piazzamento salvato.</div>`) +
+    esNotaClassifica(res) +
     righe.map(r => esRiga(r, res)).join("");
+}
+
+// Dice da dove viene la classifica usata per riempire lo stadio e se manca qualche giornata
+function esNotaClassifica(res) {
+  const c = res.copertura;
+  if (!c || !c.partite) return "";
+  const fmt = l => l.length ? (l.length > 3 ? l[0] + "-" + l[l.length - 1] : l.join(", ")) : "";
+  const fonti = [c.campionato.length ? `campionato (giornate ${fmt(c.campionato)})` : "", c.importate.length ? `giornate importate (${fmt(c.importate)})` : ""].filter(Boolean).join(" + ");
+  const avviso = c.mancanti.length ? `<div style="font-size:11px;color:var(--oro);margin-bottom:8px">⚠️ Mancano i risultati delle giornate ${c.mancanti.join(", ")}: la classifica può essere sbagliata. Inseriscile nel campionato o importale.</div>` : "";
+  return `<div style="font-size:11px;color:var(--testo-dim);margin-bottom:6px">Classifica prima della giornata ${res.giornata}, dai risultati: ${fonti}.</div>` + avviso;
 }
 
 function esMostra(res) {
