@@ -142,7 +142,7 @@ async function eseguiTrasferimento(t){
     const getConfigGiocatore=gId=>config.find(x=>String(x.giocatore_id)===String(gId));
     const getTipoGiocatore=gId=>{
       const c=getConfigGiocatore(gId);
-      const mappa={definitivo:'Titolo Definitivo',prestito:'Prestito Secco',prestito_riscatto:'Prestito con Diritto di Riscatto',prestito_obbligo:'Prestito con Obbligo di Riscatto'};
+      const mappa={definitivo:'Titolo Definitivo',prestito:'Prestito Secco',prestito_riscatto:'Prestito con Diritto di Riscatto',prestito_diritto_obbligo:'Prestito con Diritto che diventa Obbligo',prestito_obbligo:'Prestito con Obbligo di Riscatto'};
       return mappa[c?.tipo]||'Titolo Definitivo';
     };
     const campiRecompra=(cfg,squadraCheDetieneIlDiritto)=>{
@@ -446,6 +446,7 @@ function _trfCard(t){
       const parti=[];
       (cfg.clausole_recompra||[]).forEach(x=>parti.push(`recompra ${x.anno}: ${_trfM(x.importo)}`));
       if(cfg.scadenza_prestito) parti.push('prestito fino al '+_trfDataIt(cfg.scadenza_prestito));
+      if(cfg.presenze_obbligo) parti.push('obbligo se fa '+cfg.presenze_obbligo+' presenze');
       if(cfg.importo_riscatto) parti.push('riscatto '+_trfM(cfg.importo_riscatto)+(cfg.scadenza_riscatto?' entro il '+_trfDataIt(cfg.scadenza_riscatto):''));
       if(cfg.stipendio_pct_ospite!=null&&cfg.stipendio_pct_ospite<100) parti.push('stipendio '+cfg.stipendio_pct_ospite+'% a chi lo riceve');
       if(cfg.percentuale_rivendita) parti.push('rivendita '+cfg.percentuale_rivendita+'%');
@@ -644,7 +645,12 @@ function _trattativaPrestito(g){
 function _obbligoDovuto(g,tp){
   if(!tp||!(parseFloat(g.riscatto)>0)) return false;
   const t=tp.t, tipo=t.tipo||'';
-  if(tipo.includes('Scambio')) return (tp.cfg||{}).tipo==='prestito_obbligo';
+  if(tipo.includes('Scambio')){
+    const c=tp.cfg||{};
+    if(c.tipo==='prestito_obbligo') return true;
+    if(c.tipo==='prestito_diritto_obbligo'){ const n=parseInt(c.presenze_obbligo)||0; return n>0&&(parseInt(g.presenze)||0)>=n; }
+    return false;
+  }
   if(tipo.includes('Obbligo di Riscatto')) return true;
   if(tipo.includes('diventa Obbligo')){
     const n=parseInt((t.condizioni_obbligo||{}).presenze)||0;

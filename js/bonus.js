@@ -204,6 +204,7 @@ function aggiornaDettagliScambio(){
             <option value="definitivo">Definitivo</option>
             <option value="prestito">Prestito</option>
             <option value="prestito_riscatto">Prestito + Diritto Riscatto</option>
+            <option value="prestito_diritto_obbligo">Prestito + Diritto che diventa Obbligo</option>
             <option value="prestito_obbligo">Prestito + Obbligo Riscatto</option>
           </select>
         </div>
@@ -231,7 +232,7 @@ let clausoleRecompraTemp={}; // gId -> [{anno, importo}]
 // Dettagli per giocatore nello scambio: definitivo = % futura rivendita; prestito = scadenza, stipendio %, riscatto
 let scExtra={};
 function scGet(gId){
-  if(!scExtra[gId]) scExtra[gId]={scadp:prScadenzaDefault(),stip:'100',risc:'',riscScad:prScadenzaDefault(),riv:''};
+  if(!scExtra[gId]) scExtra[gId]={scadp:prScadenzaDefault(),stip:'100',risc:'',riscScad:prScadenzaDefault(),riv:'',pres:'25'};
   return scExtra[gId];
 }
 function scRenderExtra(gId){
@@ -250,6 +251,7 @@ function scRenderExtra(gId){
     if(tipo!=='prestito'){
       h+=campo('Cifra riscatto (M)',`<input class="form-input" type="text" inputmode="decimal" value="${_defEsc(e.risc)}" placeholder="Es. 40" oninput="scGet(${gId}).risc=this.value" style="${inp}">`);
       h+=campo('Scadenza riscatto',`<input class="form-input" type="date" value="${_defEsc(e.riscScad)}" onchange="scGet(${gId}).riscScad=this.value" style="${inp}">`);
+      if(tipo==='prestito_diritto_obbligo') h+=campo('Se fa almeno questo numero di presenze il riscatto diventa obbligatorio',`<input class="form-input" type="number" min="1" value="${_defEsc(e.pres)}" oninput="scGet(${gId}).pres=this.value" style="${inp}">`);
       h+=campo('% futura rivendita se riscattato (1-50, vuoto = nessuna)',`<input class="form-input" type="number" min="1" max="50" value="${_defEsc(e.riv)}" oninput="scGet(${gId}).riv=this.value" style="${inp}">`);
     }
   }
@@ -527,6 +529,18 @@ function prCostruisci(dati){
   return true;
 }
 
+// Trattativa diretta dell'admin: se chiude il modulo senza inviare, torna a essere se stesso
+function ripristinaUtenteAdmin(){
+  if(typeof adminModalitaDirettaTrattativa!=='undefined'&&adminModalitaDirettaTrattativa){
+    if(typeof _utenteLoggatoBackupAdmin!=='undefined'&&_utenteLoggatoBackupAdmin) utenteLoggato=_utenteLoggatoBackupAdmin;
+    adminModalitaDirettaTrattativa=false;
+  }
+}
+function chiudiModalTrattativa(){
+  ripristinaUtenteAdmin();
+  document.getElementById('modal-trattativa').classList.remove('open');
+}
+
 function aggiornaCampiTrattativa(){
   const tipo=document.getElementById('trat-tipo').value;
   const isPresto=tipo.includes('Prestito');
@@ -680,6 +694,7 @@ async function inviaTrattativa(){
           if(!(ri>0)){showToast(`❌ ${nomeG}: scrivi la cifra del riscatto`,'error');return;}
           if(!e.riscScad){showToast(`❌ ${nomeG}: scrivi la scadenza del riscatto`,'error');return;}
           cfg.importo_riscatto=ri; cfg.scadenza_riscatto=e.riscScad;
+          if(tipoG==='prestito_diritto_obbligo'){ const pr=parseInt(e.pres)||0; if(!(pr>0)){showToast(`❌ ${nomeG}: scrivi le presenze che fanno scattare l'obbligo`,'error');return;} cfg.presenze_obbligo=pr; }
           if(e.riv!==''){ if(!(pRiv>=1&&pRiv<=50)){showToast(`❌ ${nomeG}: la % di rivendita va da 1 a 50`,'error');return;} cfg.percentuale_rivendita=pRiv; }
         }
       }

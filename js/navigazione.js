@@ -1,6 +1,7 @@
 // ===== CLOSE MODAL =====
 function closeModal(id, event){
   if(!event || event.target.classList.contains('modal-overlay')){
+    if(id==='modal-trattativa' && typeof ripristinaUtenteAdmin==='function') ripristinaUtenteAdmin();
     document.getElementById(id)?.classList.remove('open');
   }
 }
