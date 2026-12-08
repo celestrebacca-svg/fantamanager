@@ -225,6 +225,9 @@ async function eseguiTrasferimento(t){
 
   // ── FUTURA RIVENDITA: paga chi aveva il diritto e registra il nuovo ──
   await _rivApplica(t);
+
+  // ── STIPENDI: la riga del giocatore nella finestra segue il trasferimento ──
+  await _stipDopoTrasf(t);
   return true;
 }
 
@@ -695,4 +698,25 @@ async function eseguiRiscattoObbligatorio(g,tp){
   showToast(`🔒 Obbligo di riscatto: ${g.nome} resta a ${sq.nome} (${_trfM(prezzo)} a ${sqPropr.nome})`);
   if(sq.budget<0) showToast(`⚠️ ${sq.nome} chiude in negativo dopo il riscatto di ${g.nome}`,'error');
   return true;
+}
+
+
+// Dopo un trasferimento sposta le righe di stipendio dei giocatori coinvolti (funzione in bilancio.js)
+async function _stipDopoTrasf(t){
+  if(typeof stipendiDopoTrasferimento!=='function') return;
+  const tipo=t.tipo||'';
+  const cfgs=Array.isArray(t.giocatori_config)?t.giocatori_config:[];
+  const mov=[];
+  if(tipo.includes('Scambio')){
+    const suoi=(t.giocatori_ids_richiesti&&t.giocatori_ids_richiesti.length)?t.giocatori_ids_richiesti:(t.giocatore_id?[t.giocatore_id]:[]);
+    suoi.forEach(g=>mov.push({gid:g,da:t.squadra_cedente_id,a:t.squadra_acquirente_id}));
+    (t.giocatori_cambio_ids||[]).forEach(g=>mov.push({gid:g,da:t.squadra_acquirente_id,a:t.squadra_cedente_id}));
+    mov.forEach(m=>{ const c=cfgs.find(x=>String(x.giocatore_id)===String(m.gid))||{}; m.prestito=String(c.tipo||'').startsWith('prestito'); m.pO=c.stipendio_pct_ospite!=null?c.stipendio_pct_ospite:100; });
+  }else if(t.giocatore_id){
+    const c=cfgs[0]||{};
+    mov.push({gid:t.giocatore_id,da:t.squadra_cedente_id,a:t.squadra_acquirente_id,prestito:tipo.includes('Prestito'),pO:c.stipendio_pct_ospite!=null?c.stipendio_pct_ospite:100});
+  }
+  for(const m of mov){
+    await stipendiDopoTrasferimento(m.gid,m.da,m.a,m.prestito?{pO:m.pO,holder:m.a,prop:m.da}:null);
+  }
 }

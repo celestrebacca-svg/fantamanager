@@ -195,6 +195,32 @@ async function caricaAliasStipendi() {
   } catch (e) { /* tabella non ancora creata: si va avanti senza memoria */ }
 }
 
+// Come si divide lo stipendio di un giocatore tra le squadre (importi in FM). Restituisce [{sq, eur, nota}].
+//  w         = { orig, dest } se ha cambiato squadra (o è stato svincolato) nel mercato invernale, altrimenti null
+//  prestito  = { pO, holder, prop } se in questo momento è in prestito (pO = % di stipendio a chi lo riceve), altrimenti null
+// Regole: nel mercato invernale metà a testa (chi lo ha lasciato e chi lo ha preso). Se l'arrivo è un prestito, la % vale
+// per i 6 mesi di prestito: chi lo riceve paga la sua % della metà e il resto va a chi lo ha prestato.
+function _stipQuote(eur, w, prestito) {
+  const q = [];
+  if (w) {
+    if (prestito && w.dest && w.orig && String(w.dest) === String(prestito.holder)) {
+      const dest = eur / 2 * (prestito.pO / 100);
+      if (dest > 0) q.push({ sq: w.dest, eur: dest, nota: `50% · prestito ${prestito.pO}% a gennaio` });
+      q.push({ sq: w.orig, eur: eur - dest, nota: 'prestito a gennaio' });
+      return q;
+    }
+    if (w.dest) q.push({ sq: w.dest, eur: eur / 2, nota: '50% · ' + (w.orig ? 'arrivato' : 'preso dagli svincolati') + ' a gennaio' });
+    if (w.orig) q.push({ sq: w.orig, eur: eur / 2, nota: '50% · ' + (w.dest ? 'ceduto' : 'svincolato') + ' a gennaio' });
+    return q;
+  }
+  if (prestito && prestito.pO < 100) {
+    if (prestito.pO > 0) q.push({ sq: prestito.holder, eur: eur * prestito.pO / 100, nota: 'prestito ' + prestito.pO + '%' });
+    if (prestito.prop) q.push({ sq: prestito.prop, eur: eur * (100 - prestito.pO) / 100, nota: 'prestito ' + (100 - prestito.pO) + '% a chi lo ha prestato' });
+    return q;
+  }
+  return q;   // vuoto = tutto alla squadra che ha il giocatore
+}
+
 // Regola di gennaio: chi arriva, parte o viene svincolato nel mercato invernale costa il 50% a ciascuna squadra coinvolta.
 // Si ricava dalla storia dei giocatori (storico_giocatore). Il mercato invernale dell'anno X va dal 2 settembre
 // dell'anno prima al 2 febbraio di X (una trattativa fuori dalle finestre vale dal mercato successivo).
@@ -392,23 +418,14 @@ async function stipSalva() {
     const g = giocatoriDB.find(z => String(z.id) === String(x.gid));
     if (!g) return;
     if (g.lista === 'primavera' || g.promosso) { esclusi.push(g.nome); return; }     // Primavera e promosso: 0
-    const w = stipInverno.get(String(g.id));
-    if (w) {                                                                         // regola di gennaio: metà a testa
-      if (w.dest && !bloccate.has(String(w.dest))) riga(g, w.dest, x.eur / 2, '50% · ' + (w.orig ? 'arrivato' : 'preso dagli svincolati') + ' a gennaio');
-      if (w.orig && !bloccate.has(String(w.orig))) riga(g, w.orig, x.eur / 2, '50% · ' + (w.dest ? 'ceduto' : 'svincolato') + ' a gennaio');
-      return;
-    }
-    if (!g.squadra_id || bloccate.has(String(g.squadra_id))) return;
-    // prestito con stipendio a percentuale: chi lo ha in rosa paga la sua parte, chi lo ha prestato il resto
+    const w = stipInverno.get(String(g.id)) || null;
     const tp = typeof _trattativaPrestito === 'function' ? _trattativaPrestito(g) : null;
     const cfgPr = tp ? tp.cfg : null;
-    if (g.badge === 'P' && cfgPr && cfgPr.stipendio_pct_ospite != null && cfgPr.stipendio_pct_ospite < 100) {
-      const pO = cfgPr.stipendio_pct_ospite;
-      if (pO > 0) riga(g, g.squadra_id, x.eur * pO / 100, 'prestito ' + pO + '%');
-      const prop = g.squadra_propr || tp.t.squadra_cedente_id;
-      if (prop && !bloccate.has(String(prop))) riga(g, prop, x.eur * (100 - pO) / 100, 'prestito ' + (100 - pO) + '% a chi lo ha prestato');
-      return;
-    }
+    const prestito = (g.badge === 'P' && cfgPr && cfgPr.stipendio_pct_ospite != null)
+      ? { pO: cfgPr.stipendio_pct_ospite, holder: g.squadra_id, prop: g.squadra_propr || tp.t.squadra_cedente_id } : null;
+    const quote = _stipQuote(x.eur, w, prestito);
+    if (quote.length) { quote.forEach(c => { if (!bloccate.has(String(c.sq))) riga(g, c.sq, c.eur, c.nota); }); return; }
+    if (!g.squadra_id || bloccate.has(String(g.squadra_id))) return;
     riga(g, g.squadra_id, x.eur, '');
   });
   const ids = ok.map(x => String(x.gid));
@@ -598,6 +615,49 @@ function apriChiManca() {
     <div style="font-size:13px;color:var(--testo-dim);margin-bottom:10px;line-height:1.5">Rosa ${anno - 1} · mancano <b style="color:var(--oro)">${totG}</b> giocatori${totA ? ' e <b style="color:var(--oro)">' + totA + '</b> allenatori' : ''}. Primavera e promossi non contano.</div>
     ${blocchi}`;
   m.classList.add('open');
+}
+
+// ===== Gli stipendi seguono il giocatore =====
+// Quando un giocatore cambia squadra (o viene svincolato) nel mercato invernale della stagione in corso,
+// le sue righe non ancora pagate nella finestra stipendi si rifanno con la regola di gennaio.
+async function _stipRifaiGiocatore(gid, daId, aId, prestito) {
+  const anno = _bilAnnoChiusura();
+  const sess = typeof _trfSessione === 'function' ? _trfSessione(new Date()).k : '';
+  if (sess !== 'Inverno ' + anno) return false;             // fuori dal mercato invernale di questa stagione: nessuna modifica
+  const g = giocatoriDB.find(z => String(z.id) === String(gid));
+  if (!g) return false;
+  await caricaStipendiAnno();
+  const righe = stipendiAnno.filter(r => r.anno === anno && String(r.giocatore_id) === String(gid));
+  if (!righe.length || righe.some(r => r.pagato)) return false;      // non è nella finestra, oppure già pagato
+  const eur = Math.round((parseFloat(g.stipendio) || 0) * 1e6);
+  if (!eur) return false;
+  // chi lo aveva all'inizio del mercato: se c'è già una riga "ceduto/svincolato a gennaio" è quella squadra, altrimenti chi lo cede ora
+  const rigaOrig = righe.find(r => /ceduto|svincolato|a chi lo ha prestato|prestito a gennaio/.test(r.nome));
+  const orig = rigaOrig ? rigaOrig.squadra_id : daId;
+  const w = (String(orig || '') === String(aId || '')) ? null : { orig: orig || null, dest: aId || null };
+  const quote = _stipQuote(eur, w, prestito);
+  const nuove = quote.length ? quote : (aId ? [{ sq: aId, eur, nota: '' }] : []);
+  const { error: eDel } = await sb.from('stipendi_anno').delete().eq('anno', anno).eq('pagato', false).eq('giocatore_id', String(gid));
+  if (eDel) throw eDel;
+  if (nuove.length) {
+    const { error } = await sb.from('stipendi_anno').insert(nuove.map(c => ({
+      anno, squadra_id: String(c.sq), tipo: 'calciatore', giocatore_id: String(g.id),
+      nome: g.nome + (c.nota ? ' (' + c.nota + ')' : ''), stipendio: Math.round(c.eur), pagato: false
+    })));
+    if (error) throw error;
+  }
+  return true;
+}
+
+// Dopo un trasferimento: prestito = { pO, holder, prop } se è un prestito, altrimenti null
+async function stipendiDopoTrasferimento(gid, daId, aId, prestito) {
+  try { return await _stipRifaiGiocatore(gid, daId, aId, prestito); }
+  catch (e) { console.warn('Stipendio dopo trasferimento:', e.message); showToast('⚠️ Trasferimento fatto, ma lo stipendio nella finestra va controllato a mano', 'error'); return false; }
+}
+// Dopo uno svincolo: paga metà solo chi lo ha lasciato
+async function stipendiDopoSvincolo(gid, daId) {
+  try { return await _stipRifaiGiocatore(gid, daId, null, null); }
+  catch (e) { console.warn('Stipendio dopo svincolo:', e.message); return false; }
 }
 
 function _bilStipendiHtml(sq) {

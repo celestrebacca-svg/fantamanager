@@ -213,6 +213,9 @@ async function adminSvincolaGiocatore(){
       }catch(e){console.warn('Log movimenti svincolo:',e.message);}
     }
 
+    // 2a. Stipendio: se è il mercato invernale, la riga del giocatore passa a metà (paga solo chi lo svincola)
+    try{ if(typeof stipendiDopoSvincolo==='function') await stipendiDopoSvincolo(g.id,sq.id); }catch(e){console.warn('Stipendio svincolo:',e.message);}
+
     // 2b. Futura rivendita: se qualcuno ha una % su questo giocatore, la paga la squadra che lo svincola
     //     (sulla cifra dello svincolo; se è 0 non si paga niente e il diritto si chiude)
     try{
